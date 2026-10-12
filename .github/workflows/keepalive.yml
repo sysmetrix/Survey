@@ -1,22 +1,37 @@
 name: Supabase keepalive
 
-# 무료 플랜은 7일간 API 호출이 없으면 프로젝트가 자동 일시정지된다(기관 내부 도구라 접속이 뜸한 주가
-# 있을 수 있음). 매주 한 번 읽기 전용 엔드포인트에 핑을 보내 그 일이 없도록 한다. 실패해도 다른
-# CI 잡을 막지 않게 별도 워크플로로 둔다. URL·anon key 는 비밀이 아니다(js/auth/api.js 에도 그대로
-# 커밋돼 있음 — 실제 보호는 서버 쪽 Row Level Security).
+# Free 프로젝트는 최근 7일간 DB 활동이 부족하면 자동 일시정지될 수 있다.
+# 매일 4회 공개 공지의 ID 하나만 읽어 실제 DB 활동과 연결 상태를 확인한다.
+# publishable key는 앱에 공개된 키이며 접근 권한은 서버의 RLS로 제한된다.
+# 공개 저장소는 60일간 저장소 활동이 없으면 GitHub가 예약 실행을 비활성화할 수 있다.
+# 이 작업은 자동 정지 방지를 보장하지 않으므로 경고 메일과 Actions 상태도 확인한다.
 on:
   schedule:
-    - cron: "0 3 * * 1" # 매주 월요일 03:00 UTC(한국 시간 낮 12시)
+    - cron: "17 */6 * * *" # 한국 시간 00:17, 06:17, 12:17, 18:17
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Ping Supabase Auth health endpoint
+      - name: Read one public announcement from Supabase DB
+        env:
+          SUPABASE_URL: https://unrtgdymimluqxkvzucp.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_QV53VY2tJp_3Re_Y5UzGcA_prLrKWGy
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -H "apikey: sb_publishable_QV53VY2tJp_3Re_Y5UzGcA_prLrKWGy" \
-            "https://unrtgdymimluqxkvzucp.supabase.co/auth/v1/health")
-          echo "응답 코드: $code"
-          if [ "$code" -ge 500 ]; then exit 1; fi
+          set -euo pipefail
+          code=$(curl --silent --show-error --fail \
+            --retry 3 --retry-delay 5 --retry-max-time 120 \
+            --connect-timeout 10 --max-time 30 \
+            --output /dev/null --write-out "%{http_code}" \
+            --header "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+            "$SUPABASE_URL/rest/v1/announcements?select=id&limit=1")
+          if [ "$code" != "200" ]; then
+            echo "DB 읽기 실패: HTTP $code"
+            exit 1
+          fi
+          echo "DB 읽기 성공: HTTP $code"
