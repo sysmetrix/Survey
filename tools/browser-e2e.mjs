@@ -385,8 +385,10 @@ try {
   // 전체 공개된 기능은 로그아웃 뒤에도 보일 수 있다. 그 경우에도 관리자 경로 자체는
   // 반드시 로그인 화면으로 막혀야 한다. 기능 플래그와 권한 경계를 혼동하지 않는다.
   await evaluate(`(async()=>{(await import('./js/auth/session.js')).clearSession(); location.hash='#/admin';})()`,true);
-  await waitFor(`!!document.querySelector('#loginEmail') && !document.querySelector('[aria-label="관리자 메뉴"]')`);
-  results.push('간편 KPI: 목적 필터·목표 미설정·명시적 문항 선택·개선 과제·모바일 캡처 OK / 로그아웃 뒤 관리자 경로 차단 OK '+JSON.stringify(guided));
+  // 클라우드 로그인이 닫힌 뒤에는 입력칸 대신 '관리자 로그인 종료' 안내로 막힌다.
+  await waitFor(`!!document.querySelector('[data-act="login-back"]') && !document.querySelector('#loginEmail') && !document.querySelector('[aria-label="관리자 메뉴"]')`);
+  await shot('11-login-closed');
+  results.push('간편 KPI: 목적 필터·목표 미설정·명시적 문항 선택·개선 과제·모바일 캡처 OK / 로그아웃 뒤 관리자 경로 차단(로그인 종료 안내) OK '+JSON.stringify(guided));
 
   console.log(results.map(r => `OK ${r}`).join("\n"));
 } catch (e) {
