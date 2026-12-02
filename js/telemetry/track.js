@@ -95,17 +95,20 @@ function getDeviceBrowser() {
 let appVersion = "";
 let getOrg = () => ""; // main.js 가 state.settings.orgName 을 넘겨줌(설정이 바뀌면 다음 이벤트부터 바로 반영되도록 매번 호출)
 let sender = events => rpcRequest("track_events", { events });
+let enabled = true; // 클라우드 통계 서버가 없으면 main.js 가 false 로 넘겨 이벤트를 아예 만들지 않는다
 let queue = [];
 let timer = 0;
 
 /** main.js 부트스트랩에서 한 번 호출. send 를 넘기면 테스트에서 실제 네트워크 대신 목(mock)을 쓸 수 있음 */
-export function initTelemetry({ version = "", send, getOrg: g } = {}) {
+export function initTelemetry({ version = "", send, getOrg: g, enabled: on } = {}) {
   appVersion = version;
   if (send) sender = send;
   if (g) getOrg = g;
+  if (typeof on === "boolean") enabled = on;
 }
 
 export function trackEvent(view, event, extra) {
+  if (!enabled) return; // 통계 수집이 닫혀 있으면 큐·익명 ID 자체를 만들지 않음
   if (!(event in ALLOW)) return; // 등록 안 된 이벤트 이름은 구조적으로 버림
   const org = String(getOrg() || "").trim().slice(0, MAX_STR);
   const { device, browser } = getDeviceBrowser();
@@ -122,6 +125,7 @@ function scheduleFlush() {
 /** 큐를 비우고 전송 시도. 실패해도 재시도하지 않음 — 통계 손실은 허용, 큐 무한 증식 방지가 우선 */
 export async function flush() {
   clearTimeout(timer); timer = 0;
+  if (!enabled) { queue = []; return; }
   if (!queue.length) return;
   const batch = queue.splice(0, MAX_BATCH);
   try { await sender(batch); } catch { /* 이번 배치는 버림 */ }
