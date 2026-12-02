@@ -1,8 +1,9 @@
 // 로그인 화면 — 관리자 전용(#/login 을 직접 입력해야만 열리는 별도 경로). 일반 이용에는 로그인이 필요 없다.
-// 실제 자격 검증은 서버(Supabase Auth)가 함
+// 실제 자격 검증은 서버(Supabase Auth)가 함 — 다만 2026-12-02 부로 그 서버가 없어져 화면을 닫았다.
 import { esc } from "../util.js";
 import { icon } from "../icons.js";
 import { login, isConfigured } from "../../auth/session.js";
+import { CLOUD_ENABLED } from "../../auth/api.js";
 import { refresh, go } from "../router.js";
 
 let busy = false;
@@ -16,6 +17,17 @@ const KOREAN_ERR = {
 };
 
 export function render() {
+  // 클라우드가 닫혀 있으면 입력칸·로그인 버튼 없이 안내만 보여 준다(죽은 서버를 부르는 버튼을 남기지 않음).
+  if (!CLOUD_ENABLED) {
+    return `<div class="login-stage">
+    <section class="login-card card">
+      <div class="login-brand">${icon("lock", 24)}<h1>관리자 로그인 종료</h1></div>
+      <p class="small muted">클라우드 서버 운영이 끝나 관리자 로그인과 온라인 동기화를 닫았습니다.</p>
+      <p class="small muted">설문 분석·사업 평가·보고서·발표 자료 만들기는 로그인 없이 이 브라우저 안에서 그대로 쓸 수 있고, 작업 내용은 이 기기에만 저장됩니다.</p>
+      <button class="btn primary block" data-act="login-back">첫 화면으로</button>
+    </section>
+  </div>`;
+  }
   return `<div class="login-stage">
     <section class="login-card card">
       <div class="login-brand">${icon("lock", 24)}<h1>관리자 로그인</h1></div>
@@ -53,4 +65,4 @@ async function submit() {
   }
 }
 
-export const actions = { "login-submit": submit };
+export const actions = { "login-submit": submit, "login-back": () => go("load") };

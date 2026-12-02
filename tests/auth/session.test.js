@@ -15,6 +15,8 @@ function memoryStorage() {
 globalThis.localStorage = memoryStorage();
 globalThis.sessionStorage = memoryStorage();
 
+const { _setCloudEnabledForTest } = await import("../../js/auth/api.js");
+_setCloudEnabledForTest(true); // 세션·로그인 로직 검사용 — 앱 기본값은 닫힘
 const { buildSession, touchActivity, isIdleTimedOut, IDLE_MS, getSession, clearSession, login, refreshIfNeeded } = await import("../../js/auth/session.js");
 
 /** login() 이 쓰는 3개 엔드포인트(토큰·프로필·로그인 기록)에 맞춰 응답을 만들어주는 목(mock) fetch */

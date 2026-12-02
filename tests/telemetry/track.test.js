@@ -96,3 +96,13 @@ test("trackEvent: 배치가 20개를 채우면 flush 를 기다리지 않고 자
   await Promise.resolve();
   assert.equal(sent.length, 20);
 });
+
+test("enabled=false(클라우드 닫힘): 이벤트를 만들지 않고 전송도 하지 않는다", async () => {
+  const sent = [];
+  initTelemetry({ version: "test-off", send: events => { sent.push(...events); }, enabled: false });
+  trackEvent("load", "view_enter");
+  trackEvent("load", "sample_load", { file: "a.csv" });
+  await flush();
+  assert.equal(sent.length, 0);
+  initTelemetry({ enabled: true }); // 뒤 테스트/같은 프로세스에 영향 없도록 기본값 복원
+});

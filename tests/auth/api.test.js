@@ -3,7 +3,10 @@
 // 여기서는 api.js 만 떼어 내 핸들러를 목(mock)으로 넣고 재시도 규칙만 검증한다.)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { restRequest, setUnauthorizedHandler } from "../../js/auth/api.js";
+import { restRequest, setUnauthorizedHandler, _setCloudEnabledForTest } from "../../js/auth/api.js";
+
+// 이 테스트는 래퍼 자체(401 갱신·재시도)를 검사하므로 클라우드를 켜 둔다 — 앱 기본값은 닫힘(CLOUD_ENABLED=false).
+_setCloudEnabledForTest(true);
 
 test("restRequest: 401을 만나면 handler 로 한 번 갱신해 새 토큰으로 재시도함", async () => {
   const realFetch = globalThis.fetch;

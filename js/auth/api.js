@@ -3,6 +3,15 @@
 export const SUPABASE_URL = "https://unrtgdymimluqxkvzucp.supabase.co";
 export const SUPABASE_ANON_KEY = "sb_publishable_QV53VY2tJp_3Re_Y5UzGcA_prLrKWGy";
 
+// 2026-12-02: 운영하던 Supabase 프로젝트가 사라져 클라우드 기능(관리자 로그인·공지·익명 이용 통계)을 닫았다.
+// false 인 동안 request() 는 어떤 네트워크 요청도 보내지 않고 곧바로 오류를 돌려준다 — 앱은 브라우저 안에서만 동작하고,
+// 설문 분석·평가·보고서·발표 같은 로컬 기능은 그대로 쓸 수 있다. 위 주소를 새 프로젝트로 바꾸고 이 값을 true 로
+// 되돌리면 클라우드 기능이 다시 켜진다(호출부는 손대지 않아도 된다).
+export const CLOUD_ENABLED = false;
+let cloudEnabled = CLOUD_ENABLED;
+/** 테스트 전용: 래퍼 자체의 동작(401 갱신·재시도 등)을 검사할 때만 클라우드를 켠다 */
+export function _setCloudEnabledForTest(v) { cloudEnabled = !!v; }
+
 export const isConfigured = () => !!SUPABASE_URL && !!SUPABASE_ANON_KEY;
 
 function headers(token) {
@@ -20,6 +29,7 @@ let onUnauthorized = null;
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
 async function request(path, { method = "GET", token, body, extraHeaders, _retried } = {}) {
+  if (!cloudEnabled) throw new Error("클라우드 기능이 종료되었습니다");
   if (!isConfigured()) throw new Error("백엔드가 아직 설정되지 않았습니다");
   const res = await fetch(`${SUPABASE_URL}${path}`, {
     method,

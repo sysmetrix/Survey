@@ -1,6 +1,6 @@
 import { RELEASES } from "../../admin/releases.js";
 import { revokeReleaseAccess } from "../../admin/access.js";
-import { restRequest } from "../../auth/api.js";
+import { restRequest, CLOUD_ENABLED } from "../../auth/api.js";
 import { esc } from "../util.js";
 import { go, refresh } from "../router.js";
 
@@ -20,7 +20,7 @@ async function loadRemote() {
   } catch { /* 오프라인이거나 백엔드 문제 — 번들 배열(RELEASES)을 계속 보여주면 됨 */ }
 }
 
-export function mount() { if (!tried) loadRemote(); }
+export function mount() { if (CLOUD_ENABLED && !tried) loadRemote(); } // 클라우드가 닫혀 있으면 번들된 내역만 보여 준다
 
 const releaseHtml = (r, i) => `<article class="release${i === 0 ? " latest" : ""}"><div class="release-head"><div>${r.version ? `<span class="badge ${i === 0 ? "ok" : "muted"}">v${esc(r.version)}</span> ` : ""}<b>${esc(r.title)}</b></div><time datetime="${esc(r.date)}">${esc(r.date)}</time></div>${Object.entries(r.groups).map(([name, items]) => `<section><h3>${esc(name)}</h3><ul>${items.map(x => `<li>${esc(x)}</li>`).join("")}</ul></section>`).join("")}</article>`;
 
