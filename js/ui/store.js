@@ -119,14 +119,21 @@ export function linkCarriedColumn(savedKey, freshKey) {
   return true;
 }
 /** 이어받은 설정을 버리고 지금 파일을 처음부터 다시 판별 */
-export function restartWithoutCarry() { state.excludeStraight = false; loadDataset(state.dataset); }
+export function restartWithoutCarry() {
+  const batch = state.codebook?.batch;
+  state.excludeStraight = false;
+  loadDataset(state.dataset);
+  if (batch) state.codebook.batch = batch;   // 열 구성이 같은 지난 작업에 섞이지 않게 별도 작업으로 유지
+}
 
 /** 사전·사후 짝이 없을 때, 응답으로 쓸 시트를 사용자가 다시 고름(다른 열 설정은 처음부터 다시 판별) */
 export function chooseDataSheet(index) {
   if (!state.dataset || !dataSheetCandidates(state.dataset).some(c => c.index === index)) return;
   state.dataSheetIndex = index;
   state.carry = null;
+  const batch = state.codebook?.batch;
   state.codebook = buildCodebook(state.dataset, { dataSheetIndex: index });
+  if (batch) state.codebook.batch = batch;
   const biz = readBusinessFromDataset(state.dataset, state.codebook);
   state.businessFound = biz.found;
   state.logicModel = biz.logicModel || emptyLogicModel();

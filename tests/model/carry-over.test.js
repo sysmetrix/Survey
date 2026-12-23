@@ -75,6 +75,9 @@ test("열 구성이 똑같은 새 자료도 지난 작업과 섞이지 않는 �
   loadCarried(file(OLD), { name: "작년", project });
   assert.equal(state.codebook.headersHash, hash);
   assert.notEqual(projectIdOf(state.codebook), oldId);
+  const own = projectIdOf(state.codebook);
+  restartWithoutCarry();
+  assert.equal(projectIdOf(state.codebook), own, "새로 시작해도 지난 작업에 섞이지 않음");
   const again = applySavedCodebook(JSON.parse(JSON.stringify(state.codebook)), file(OLD)).codebook;
   assert.equal(projectIdOf(again), projectIdOf(state.codebook), "저장한 파일을 다시 열어도 같은 작업");
   assert.ok(again.columns.every(c => !("carriedFrom" in c)));
