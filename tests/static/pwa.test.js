@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, access } from "node:fs/promises";
-import { buildSwSource, collectAssets } from "../../tools/lib/sw-manifest.mjs";
+import { buildSwSource, buildIndexSource, collectAssets, staticGraph } from "../../tools/lib/sw-manifest.mjs";
 
 const pngSize = buf => [buf.readUInt32BE(16), buf.readUInt32BE(20)];
 
@@ -41,6 +41,21 @@ test("아이콘: 투명 배경(any·파비콘) / 불투명 배경(maskable·appl
 test("sw.js 사전 캐시 목록·리비전이 최신 (node tools/build-sw.mjs)", async () => {
   const src = (await readFile("sw.js", "utf8")).replace(/\r\n/g, "\n");
   assert.equal(await buildSwSource(src), src, "sw.js 가 최신이 아닙니다 → node tools/build-sw.mjs");
+});
+
+test("index.html 모듈 미리 읽기 목록이 최신이고 지연 로딩 화면은 넣지 않는다", async () => {
+  const html = (await readFile("index.html", "utf8")).replace(/\r\n/g, "\n");
+  assert.equal(await buildIndexSource(html), html, "→ node tools/build-sw.mjs");
+  const graph = await staticGraph("js/main.js");
+  assert.ok(graph.includes("js/ui/views/load.js") && graph.includes("js/ui/store.js"));
+  for (const v of ["report", "present", "setup", "admin"]) assert.ok(!graph.includes(`js/ui/views/${v}.js`), v);
+});
+
+test("설치 때 받지 않는 파일: 관리자 화면·화면에 쓰지 않는 그림 — 다른 모듈이 정적으로 부르지 않는다", async () => {
+  const assets = await collectAssets();
+  assert.ok(!assets.some(a => /views\/admin|og-image|maskable/.test(a)));
+  const known = new Set(assets);
+  for (const a of assets.filter(x => x.endsWith(".js") && x.startsWith("js/"))) for (const p of await staticGraph(a)) assert.ok(known.has(p), `${a} → ${p} 사전 캐시 누락`);
 });
 
 test("index.html 이 참조하는 로컬 파일은 모두 사전 캐시 대상", async () => {

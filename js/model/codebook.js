@@ -1,4 +1,5 @@
 // 코드북: 열 역할·척도·영역·사전사후 짝·성과지표 연결 — 모든 분석의 기준
+import { mergeColumn } from "./carry.js";
 import { detectColumn, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "./label-sets.js";
 import { DEFAULT_YEAR_SCHEME } from "./year-bucket.js";
@@ -230,31 +231,51 @@ export function rawColumn(dataset, col) {
   return dataset.sheets[col.sheet].rows.map(r => (r[col.index] === undefined ? null : r[col.index]));
 }
 
-/** 저장된 코드북을 새 데이터셋에 적용 (헤더 텍스트 기준 재연결) */
-export function applySavedCodebook(saved, dataset) {
+/**
+ * 저장된 코드북을 새 데이터셋에 적용. 헤더가 똑같은 열을 먼저 잇고, 남은 열은 문항 번호·띄어쓰기·문장부호만 다르면 잇는다
+ * (양쪽에서 하나씩만 맞을 때). carry=true 는 '같은 설문, 새 자료'로 이어받는 경우
+ */
+export function applySavedCodebook(saved, dataset, { carry = false } = {}) {
   const fresh = buildCodebook(dataset);
   const byHeader = new Map(), keyMap = {};
   for (const c of saved.columns) {
     const ref = `${saved.sheets[c.sheet]?.role}|${c.header}`;
     byHeader.set(ref, byHeader.has(ref) ? null : c);
   }
-  let matched = 0;
+  const roleOf = (cb, c) => cb.sheets[c.sheet]?.role;
+  const pick = new Map(fresh.columns.map(c => [c.key, byHeader.get(`${roleOf(fresh, c)}|${c.header}`)]).filter(([, s]) => s));
+  const looseIndex = (cb, skip) => {
+    const m = new Map();
+    for (const c of cb.columns) if (!skip.has(c.key) && normKey(c.header)) { const ref = `${roleOf(cb, c)}|${normKey(c.header)}`; m.set(ref, m.has(ref) ? null : c); }
+    return m;
+  };
+  const savedLoose = looseIndex(saved, new Set([...pick.values()].map(s => s.key)));
+  for (const [ref, c] of looseIndex(fresh, pick)) if (c && savedLoose.get(ref)) pick.set(c.key, savedLoose.get(ref));
+  // 지난 영역 목록을 쓰되, 이어지지 않은 새 열이 가진 영역은 이름으로 찾아 맞춘다(번호가 겹쳐 엉뚱한 영역에 들어가지 않게)
+  const domains = (saved.domains || []).map(d => ({ ...d }));
+  const domainFor = id => {
+    const name = fresh.domains.find(d => d.id === id)?.name;
+    if (!name) return null;
+    let d = domains.find(x => x.name === name);
+    if (!d) { let n = domains.length + 1; while (domains.some(x => x.id === `D${n}`)) n++; domains.push(d = { id: `D${n}`, name }); }
+    return d.id;
+  };
   fresh.columns = fresh.columns.map(c => {
-    const s = byHeader.get(`${fresh.sheets[c.sheet]?.role}|${c.header}`);
-    if (!s) return c;
-    matched++;
-    const { key, sheet, index, header, detected, auto } = c;
-    keyMap[s.key] = key;
-    return { ...s, key, sheet, index, header, detected, auto };
+    const s = pick.get(c.key);
+    if (!s) return saved.domains && c.domain ? { ...c, domain: domainFor(c.domain) } : c;
+    keyMap[s.key] = c.key;
+    return mergeColumn(s, c, { carry });
   });
-  fresh.domains = saved.domains || fresh.domains;
+  if (saved.domains) fresh.domains = domains;
   if (saved.evaluationPurposes) fresh.evaluationPurposes = [...saved.evaluationPurposes];
   if (saved.instrument) fresh.instrument = structuredClone(saved.instrument);
   if (saved.improvements) fresh.improvements = structuredClone(saved.improvements);
   if (saved.calculationNotice) fresh.calculationNotice = saved.calculationNotice;
-  fresh.design = saved.design || fresh.design;
+  if (saved.batch) fresh.batch = saved.batch;
+  // 응답 시트 수가 달라졌으면(사전·사후 두 시트 ↔ 한 시트) 지난 조사 방식을 쓸 수 없다
+  if (saved.design && (saved.responseSheets?.length ?? fresh.responseSheets.length) === fresh.responseSheets.length) fresh.design = saved.design;
   fresh.pairing = restorePairing(saved, fresh, keyMap, dataset);
-  return { codebook: fresh, matched, total: fresh.columns.length, keyMap };
+  return { codebook: fresh, matched: pick.size, total: fresh.columns.length, keyMap };
 }
 
 /** 저장된 응답자 매칭 설정(ID 열·조합 키·직접 확정한 짝)을 새 열 키로 옮긴다 */

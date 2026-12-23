@@ -248,6 +248,38 @@ try {
   await writeFile(out, Buffer.from(b64, "base64"));
   results.push(`화면 5종 캡처, 문장 편집=${edited}, 브라우저 HWPX ${Math.round(b64.length * 0.75 / 1024)}KB (${((Date.now() - t0) / 1000).toFixed(1)}s) → ${out}`);
 
+  // 같은 설문, 새 자료: 보관된 작업의 설정을 이어받아 문구가 바뀐 새 파일을 연다
+  await evaluate(`location.hash = '#/load'`);
+  await waitFor(`!!document.querySelector('.ld-carry-btn')`);
+  await evaluate(`document.querySelector('.ld-carry-btn').click()`);
+  await waitFor(`document.getElementById('ld-carry').matches(':popover-open')`, 5000);
+  await sleep(200);
+  await shot("5a-carry-pick");
+  await evaluate(`document.querySelector('[data-act="carry-pick"]').click()`);
+  await waitFor(`document.querySelector('.ld-hint')?.textContent.includes('이어받을 준비')`);
+  if (await evaluate(`!!document.querySelector(':popover-open')`)) throw new Error("작업을 고른 뒤 이어받기 창이 닫히지 않음");
+  await evaluate(`(async () => {
+    const { state } = await import('./js/ui/store.js');
+    const s = state.dataset.sheets.find(x => /사후/.test(x.name)) || state.dataset.sheets[0];
+    const pre = state.dataset.sheets.find(x => /사전/.test(x.name));
+    const XLSX = window.XLSX, wb = XLSX.utils.book_new();
+    const add = (sh, name) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([sh.headers.map((h, i) => i === sh.headers.length - 1 ? '새로 바꾼 마지막 문항' : h), ...sh.rows.slice(0, 40)]), name);
+    if (pre) add(pre, pre.name); add(s, s.name);
+    const file = new File([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], '올해_응답.xlsx');
+    const dt = new DataTransfer(); dt.items.add(file);
+    const input = document.getElementById('fileInput'); input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`, true);
+  await waitFor(`location.hash === '#/setup' && !!document.querySelector('.carry-card')`);
+  await sleep(300);
+  await evaluate(`document.querySelector('.carry-card').scrollIntoView({ block: 'start' })`);
+  await shot("5b-carry-card");
+  const carry = await evaluate(`(async () => { const m = await import('./js/ui/store.js'), s = m.carryStatus(); return { exact: s.exact.length, missing: s.missing.length, added: s.added.length, title: m.state.settings.reportTitle, edits: Object.keys(m.state.overrides).length }; })()`, true);
+  if (!carry.exact || !carry.missing || !carry.added || carry.title || carry.edits) throw new Error(`이어받기 결과가 예상과 다름 ${JSON.stringify(carry)}`);
+  await evaluate(`(() => { const s = document.querySelector('[data-change="carry-link"]'); s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`import('./js/ui/store.js') && document.querySelectorAll('.carry-missing li').length === ${carry.missing - 1}`);
+  results.push(`같은 설문·새 자료 이어받기 OK (이어짐 ${carry.exact} · 누락 ${carry.missing} · 추가 ${carry.added}, 직접 잇기 확인)`);
+
   }
 
   if (part("present")) {

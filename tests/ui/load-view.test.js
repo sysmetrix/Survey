@@ -86,7 +86,9 @@ test("불러오기: 최근 작업은 실제 내역에서 최대 2개, 한 줄 �
   const html = withState({ projects: [proj(1), proj(2, { hasData: false, name: "<b>위험</b> & 이름" }), proj(3)] }, () => load.render());
   assert.equal(bad(html), null);
   assert.equal(count(html, /class="ld-recent-chip"/g), 2);
-  assert.doesNotMatch(html, /p-3/);
+  assert.doesNotMatch(html, /resume-project" data-id="p-3/);
+  assert.match(html, /popovertarget="ld-carry"/, "같은 설문, 새 자료 단추");
+  assert.equal(count(html, /data-act="carry-pick"/g), 3);
   for (const id of ["p-1", "p-2"]) assert.ok(html.includes(`data-act="resume-project" data-id="${id}"`), `resume-project ${id}`);
   assert.match(html, /data-act="goto" data-to="history">전체 보기/);
   assert.ok(html.includes("&lt;b&gt;위험&lt;/b&gt; &amp; 이름"), "이름은 이스케이프");
@@ -96,6 +98,7 @@ test("불러오기: 데이터가 있으면 '현재 데이터 계속', 저장된 
   const withData = withState({ dataset: { fileName: "응답<1>.xlsx" } }, () => load.render());
   assert.match(withData, /data-act="goto" data-to="setup">현재 데이터 계속 \(응답&lt;1&gt;\.xlsx\)/);
   assert.doesNotMatch(withData, /저장된 설정을 준비했습니다/);
+  assert.doesNotMatch(withData, /ld-carry/, "작업 내역이 없으면 이어받기 단추도 없음");
   const pending = withState({ pendingProject: { name: "x" } }, () => load.render());
   assert.match(pending, /저장된 설정을 준비했습니다/);
   assert.doesNotMatch(pending, /현재 데이터 계속/);

@@ -39,7 +39,7 @@ function report(diffs) {
 }
 
 test("보고서: 갈릴 때 두 p 를 함께 적고, 같으면 아무 말도 하지 않는다", () => {
-  const split = report([...Array(12).fill(1), ...Array(20).fill(0), ...Array(3).fill(-3)]);
+  const split = report([...Array(16).fill(1), ...Array(20).fill(0), ...Array(2).fill(-4)]);
   const it = split.analysis.prepost.items[0];
   assert.ok(testsDisagree(it), `t ${it.primary.p} · 순위 ${it.alt.p}`);
   assert.match(split.text, /검정 방법에 따라 유의성 판단이 달라지는 문항\(1개/);

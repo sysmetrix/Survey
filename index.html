@@ -33,11 +33,99 @@
   <meta property="og:locale" content="ko_KR">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="vendor/fonts/pretendard-gov/pretendard-gov-dynamic-subset.css">
-  <link rel="stylesheet" href="css/app.css?v=5.51.0">
+  <link rel="stylesheet" href="css/app.css?v=5.52.0">
   <!-- css/present.css(발표 화면 전용)는 발표·발표 편집 화면에 처음 들어갈 때 js/main.js 가 동적으로 붙인다 -->
+  <!-- <modulepreload by tools/build-sw.mjs> -->
+  <link rel="modulepreload" href="js/ui/store.js">
+  <link rel="modulepreload" href="js/ui/router.js">
+  <link rel="modulepreload" href="js/ui/util.js">
+  <link rel="modulepreload" href="js/ui/icons.js">
+  <link rel="modulepreload" href="js/ui/theme.js">
+  <link rel="modulepreload" href="js/ui/pwa.js">
+  <link rel="modulepreload" href="js/history/snapshot.js">
+  <link rel="modulepreload" href="js/ui/tooltip.js">
+  <link rel="modulepreload" href="js/ui/format-toolbar.js">
+  <link rel="modulepreload" href="js/ui/inline-edit.js">
+  <link rel="modulepreload" href="js/ui/scrollhint.js">
+  <link rel="modulepreload" href="js/ui/sticky-thead.js">
+  <link rel="modulepreload" href="js/ui/press-guard.js">
+  <link rel="modulepreload" href="js/ui/scroll-preservation.js">
+  <link rel="modulepreload" href="js/present/edit/keys.js">
+  <link rel="modulepreload" href="js/ui/history/manager.js">
+  <link rel="modulepreload" href="js/ui/views/load.js">
+  <link rel="modulepreload" href="js/admin/access.js">
+  <link rel="modulepreload" href="js/ui/tutorial.js">
+  <link rel="modulepreload" href="js/auth/session.js">
+  <link rel="modulepreload" href="js/auth/api.js">
+  <link rel="modulepreload" href="js/telemetry/track.js">
+  <link rel="modulepreload" href="js/admin/flags-client.js">
+  <link rel="modulepreload" href="js/model/codebook.js">
+  <link rel="modulepreload" href="js/model/survey.js">
+  <link rel="modulepreload" href="js/analysis/run.js">
+  <link rel="modulepreload" href="js/evaluation/business-sheet.js">
+  <link rel="modulepreload" href="js/evaluation/logic-model.js">
+  <link rel="modulepreload" href="js/evaluation/kpi.js">
+  <link rel="modulepreload" href="js/evaluation/linkage.js">
+  <link rel="modulepreload" href="js/report/build-report.js">
+  <link rel="modulepreload" href="js/report/model.js">
+  <link rel="modulepreload" href="js/present/deck.js">
+  <link rel="modulepreload" href="js/narrative/vocab.js">
+  <link rel="modulepreload" href="js/core/util.js">
+  <link rel="modulepreload" href="js/ui/present-edit-model.js">
+  <link rel="modulepreload" href="js/report/hwpx/fonts.js">
+  <link rel="modulepreload" href="js/io/project.js">
+  <link rel="modulepreload" href="js/model/carry.js">
+  <link rel="modulepreload" href="js/ui/update-policy.js">
+  <link rel="modulepreload" href="js/ui/update-banner.js">
+  <link rel="modulepreload" href="js/model/detect.js">
+  <link rel="modulepreload" href="js/report/inline-marks.js">
+  <link rel="modulepreload" href="js/report/render-html.js">
+  <link rel="modulepreload" href="js/ui/history/db.js">
+  <link rel="modulepreload" href="js/history/undo.js">
+  <link rel="modulepreload" href="js/history/crypto.js">
+  <link rel="modulepreload" href="js/ui/history/version.js">
+  <link rel="modulepreload" href="js/io/parse.js">
+  <link rel="modulepreload" href="js/io/template-xlsx.js">
+  <link rel="modulepreload" href="js/ui/xlsx-loader.js">
+  <link rel="modulepreload" href="js/ui/sample-glyphs.js">
+  <link rel="modulepreload" href="js/ui/load-motion.js">
+  <link rel="modulepreload" href="js/admin/local-features.js">
+  <link rel="modulepreload" href="js/admin/feature-status.js">
+  <link rel="modulepreload" href="js/model/label-sets.js">
+  <link rel="modulepreload" href="js/model/year-bucket.js">
+  <link rel="modulepreload" href="js/model/prepost.js">
+  <link rel="modulepreload" href="js/model/recode.js">
+  <link rel="modulepreload" href="js/analysis/items.js">
+  <link rel="modulepreload" href="js/analysis/cross.js">
+  <link rel="modulepreload" href="js/analysis/prepost.js">
+  <link rel="modulepreload" href="js/analysis/text.js">
+  <link rel="modulepreload" href="js/stats/correlation.js">
+  <link rel="modulepreload" href="js/stats/regression.js">
+  <link rel="modulepreload" href="js/stats/reliability.js">
+  <link rel="modulepreload" href="js/stats/descriptive.js">
+  <link rel="modulepreload" href="js/narrative/josa.js">
+  <link rel="modulepreload" href="js/evaluation/reference-evidence.js">
+  <link rel="modulepreload" href="js/narrative/small-groups.js">
+  <link rel="modulepreload" href="js/stats/effectsize.js">
+  <link rel="modulepreload" href="js/evaluation/measurement-quality.js">
+  <link rel="modulepreload" href="js/evaluation/measurement-results.js">
+  <link rel="modulepreload" href="js/analysis/representativeness.js">
+  <link rel="modulepreload" href="js/charts/svg.js">
+  <link rel="modulepreload" href="js/report/pptx/emu.js">
+  <link rel="modulepreload" href="js/stats/ttest.js">
+  <link rel="modulepreload" href="js/stats/anova.js">
+  <link rel="modulepreload" href="js/stats/posthoc.js">
+  <link rel="modulepreload" href="js/stats/nonparametric.js">
+  <link rel="modulepreload" href="js/stats/categorical.js">
+  <link rel="modulepreload" href="js/stats/adjust.js">
+  <link rel="modulepreload" href="js/stats/normality.js">
+  <link rel="modulepreload" href="js/evaluation/pair-quality.js">
+  <link rel="modulepreload" href="js/stats/distributions.js">
+  <link rel="modulepreload" href="js/charts/theme.js">
+  <!-- </modulepreload> -->
   <script src="js/boot-check.js"></script>
   <script src="vendor/papaparse-5.4.1.min.js" defer></script>
-  <script type="module" src="js/main.js?v=5.51.0"></script>
+  <script type="module" src="js/main.js?v=5.52.0"></script>
 </head>
 <body>
   <button class="skip no-print" data-act="skip">본문 바로가기</button>

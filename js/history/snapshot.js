@@ -41,8 +41,8 @@ export function contentHash(str) {
   return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
 }
 
-/** 같은 설문(열 구성)끼리 한 프로젝트로 묶음 */
-export const projectIdOf = codebook => (codebook?.headersHash ? `p-${codebook.headersHash}` : null);
+/** 같은 설문(열 구성)끼리 한 프로젝트로 묶음. 지난 설정을 이어받은 새 자료(batch)는 열 구성이 같아도 따로 둔다 */
+export const projectIdOf = codebook => (codebook?.headersHash ? `p-${codebook.headersHash}${codebook.batch ? `-${codebook.batch}` : ""}` : null);
 
 /** 목록에 보여줄 요약 */
 export function summarize(state, results = null) {

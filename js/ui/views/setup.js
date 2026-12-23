@@ -1,5 +1,5 @@
 // ② 데이터 설정 화면: 설계·열 역할·척도·역문항·영역·사전사후 짝·매칭·불성실응답
-import { state, compute, invalidate, chooseDataSheet } from "../store.js";
+import { state, compute, invalidate, chooseDataSheet, carryStatus, linkCarriedColumn, restartWithoutCarry } from "../store.js";
 import { ROLES, normKey } from "../../model/detect.js";
 import { DESIGN_LABELS, rawColumn, dataSheetCandidates } from "../../model/codebook.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "../../model/label-sets.js";
@@ -342,7 +342,7 @@ export function render() {
     </div>
   </section>`;
 
-  return `
+  return `${carryCard()}
   <section class="card setup-overview">
     <div class="page-head">
       <div><h1>데이터 설정</h1><p class="muted">자동 판별 결과를 확인하고 필요한 부분만 고치세요. 변경 사항은 분석·보고서에 바로 반영됩니다.</p></div>
@@ -395,6 +395,27 @@ export function render() {
   <div class="row end gap"><button class="btn primary" data-act="goto" data-to="business">다음: 성과지표(선택)${icon("right", 16)}</button></div>`;
 }
 
+/** 지난 설정을 이어받은 결과: 이어진 문항·없는 문항·새 문항과 직접 연결 */
+export function carryCard() {
+  const s = carryStatus();
+  if (!s) return "";
+  const names = (list, f) => list.map(x => `<li>${f(x)}</li>`).join("");
+  const free = s.added.filter(c => !c.pii);
+  const chip = (n, label, cls) => `<span class="badge ${n ? cls : "muted"}">${label} ${n}개</span>`;
+  const done = !s.missing.length && !s.lostKpis.length;
+  return `<section class="card carry-card" aria-labelledby="carry-title">
+    <div class="row between wrap gap"><div><span class="eyebrow">같은 설문, 새 자료</span><h2 id="carry-title" class="flush">‘${esc(state.carry.name)}’ 설정을 이어받았습니다</h2></div>
+      <div class="row gap wrap"><button class="btn sm ghost" data-act="carry-restart">이어받지 않고 새로 시작</button><button class="btn sm ${done ? "primary" : ""}" data-act="carry-done">확인했습니다</button></div></div>
+    <div class="row gap wrap carry-counts">${chip(s.exact.length, "그대로 이어짐", "ok")}${chip(s.renamed.length, "이름이 달라 맞춤", "info")}${chip(s.missing.length, "새 파일에 없음", "warn")}${chip(s.added.length, "새로 생김", "info")}</div>
+    ${s.poor ? `<p class="hint warn-hint">지난 문항 ${s.total}개 중 ${s.kept}개만 이어졌습니다. 다른 설문이라면 ‘이어받지 않고 새로 시작’을 누르세요.</p>` : ""}
+    ${s.missing.length ? `<h3>새 파일에 없는 지난 문항</h3>${free.length ? `<p class="small muted">문구가 바뀐 문항이면 새 파일의 열을 골라 이으세요. 없어진 문항이면 그대로 두면 됩니다.</p>` : ""}
+      <ul class="carry-missing">${s.missing.map(c => `<li><span>${esc(c.header)}</span>${free.length ? `<select class="in" data-change="carry-link" data-key="${esc(c.key)}" aria-label="지난 문항 '${esc(c.label)}'에 이을 새 열">${option("", "새 파일의 열 선택", true)}${free.map(n => option(n.key, n.header, false)).join("")}</select>` : ""}</li>`).join("")}</ul>` : ""}
+    ${s.lostKpis.length ? `<p class="hint warn-hint">측정할 문항을 찾지 못한 성과지표: ${s.lostKpis.map(k => `‘${esc(k.name || k.id)}’`).join(", ")}. 위에서 문항을 잇거나 성과지표 화면에서 대상을 다시 고르세요.</p>` : ""}
+    ${s.renamed.length || s.added.length ? `<details><summary>맞춘 문항과 새 문항 보기</summary>${s.renamed.length ? `<h3>이름이 달라 맞춘 문항</h3><ul class="small">${names(s.renamed, x => `${esc(x.from.header)} → ${esc(x.to.header)}`)}</ul>` : ""}${s.added.length ? `<h3>새로 생긴 열</h3><ul class="small">${names(s.added, c => `${esc(c.header)} <span class="muted">(${esc(ROLES[c.role] || c.role)}로 자동 판별)</span>`)}</ul>` : ""}</details>` : ""}
+    <p class="small muted">사업기간·목표값·전년 실적은 지난 값일 수 있으니 확인하세요. 고친 문장, 발표 편집, 직접 입력한 실적은 비웠습니다.</p>
+  </section>`;
+}
+
 /** 사전만 응답한 사람과 끝까지 응답한 사람의 시작 점수 비교 — 차이가 크면 변화 결과를 전체 참여자로 넓혀 말하기 어렵다 */
 export function attritionHtml(a) {
   if (!a || !Number.isFinite(a.diff)) return "";
@@ -407,6 +428,14 @@ const colByKey = key => state.codebook.columns.find(x => x.key === key);
 
 export const actions = {
   ...scoreBasisActions,
+  "carry-link": el => { if (el.value && linkCarriedColumn(el.dataset.key, el.value)) toast("지난 문항 설정을 이었습니다", "ok"); refresh(); },
+  "carry-done": () => { state.carry = null; refresh(); },
+  "carry-restart": () => {
+    if (!confirm("이어받은 문항 설정과 성과지표를 버리고, 지금 파일을 처음부터 다시 판별할까요?")) return;
+    restartWithoutCarry();
+    document.dispatchEvent(new CustomEvent("survey:loaded", { detail: { fileName: state.dataset.fileName } }));
+    refresh();
+  },
   "setup-mode": el => { if (["map", "quick", "table"].includes(el.dataset.mode)) { mappingMode = el.dataset.mode; refresh(); } },
   "column-select": el => {
     if (!state.codebook.columns.some(c => c.key === el.dataset.key)) return;
