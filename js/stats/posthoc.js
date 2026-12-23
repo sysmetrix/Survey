@@ -21,7 +21,7 @@ export function tukeyHSD(groups, labels) {
 }
 
 /** 표본이 너무 작아 계산할 수 없는 쌍은 조용히 빼지 않고 반환 배열의 .excluded 에 사유와 함께 남김 */
-export function gamesHowell(groups, labels) {
+export function gamesHowell(groups, labels, { ci = true } = {}) { // ci=false: 구간(qtukey, 느림)을 쓰지 않는 곳에서 생략
   const k = groups.length, ns = groups.map(g => g.length), means = groups.map(mean), vars = groups.map(variance);
   const out = [];
   const excluded = [];
@@ -34,7 +34,7 @@ export function gamesHowell(groups, labels) {
     const df = (a + b) ** 2 / (a * a / (ns[i] - 1) + b * b / (ns[j] - 1));
     if (!(df >= 2)) { excluded.push({ g1: labels[j], g2: labels[i], reason: "df<2" }); continue; }
     const q = Math.abs(diff) / se;
-    const qc = qtukey(0.95, k, df);
+    const qc = ci ? qtukey(0.95, k, df) : NaN;
     out.push({ g1: labels[j], g2: labels[i], diff, lwr: diff - qc * se, upr: diff + qc * se, q, df, p: Math.max(0, 1 - ptukey(q, k, df)) });
   }
   out.excluded = excluded;

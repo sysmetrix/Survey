@@ -1,15 +1,20 @@
 // 기능 플래그 — 통계 신뢰도 고도화 4종을 관리자 전용 미리보기로 먼저 내보내고, 안정화되면
 // (관리자가 "기능 플래그" 탭에서 전체 공개로 전환) 일반 이용자에게도 순차 공개하기 위한 게이팅.
 // 값 자체는 민감정보가 아니라 로그인 없이도 읽을 수 있다(supabase/migrations/0005_feature_flags.sql).
-import { restRequest } from "../auth/api.js";
+import { restRequest, CLOUD_ENABLED } from "../auth/api.js";
 import { isAdmin } from "../auth/session.js";
+import { localFlags } from "./local-features.js";
 import { featureStatus, FEATURE_DEPENDENCIES } from "./feature-status.js";
 
 let cache = null; // null=아직 못 받아옴 · {} 이상=서버 값(실패해도 빈 객체로 확정해 무한 재시도하지 않음)
 let pending = null;
 
+/** 이 브라우저의 기능 설정을 바로 적용(네트워크 없음) — 로컬 설정에서 스위치를 바꾼 뒤에도 호출 */
+export function applyLocalFeatures() { cache = localFlags(); return cache; }
+
 /** main.js 부트스트랩에서 한 번 호출. 실패해도 던지지 않음 — 통계 조회 실패가 앱 시작을 막으면 안 됨 */
 export function loadFeatureFlags() {
+  if (!CLOUD_ENABLED) return Promise.resolve(applyLocalFeatures()); // 서버가 없으면 이 브라우저의 설정을 그대로 씀
   if (cache) return Promise.resolve(cache);
   if (pending) return pending;
   pending = restRequest("/feature_flags?select=key,enabled")

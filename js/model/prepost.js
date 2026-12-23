@@ -1,11 +1,16 @@
 // 사전·사후 시트 응답자 매칭 (ID 정확 매칭 + 퍼지 후보 제시 — 자동 확정하지 않음)
 import { isBlank, editDistance } from "../core/util.js";
 
-/** 매칭 키 정규화: 공백·하이픈 제거, 전각→반각, 소문자 */
+/** 매칭 키 정규화: 전각→반각, 소문자, 구분 기호(-_.()와 숫자 사이 공백)는 '-' 하나로 통일 — '1-11'과 '11-1'은 서로 다른 ID */
 export function normId(v) {
   if (isBlank(v)) return "";
-  return String(v).normalize("NFKC").replace(/[\s\-_.()]/g, "").toLowerCase();
+  return String(v).normalize("NFKC").toLowerCase().trim()
+    .replace(/(\d)\s+(?=\d)/g, "$1-").replace(/\s+/g, "").replace(/[-_.()\u2010-\u2015\u2212]+/g, "-").replace(/^-+|-+$/g, "");
 }
+/** 구분 기호까지 뺀 키: '010-1234-5678' ↔ '01012345678', 'A-01' ↔ 'A01' */
+const looseId = k => k.replace(/-/g, "");
+/** 구분 기호를 빼면 다른 번호와 헷갈릴 수 있는 짧은 번호('1-11' ↔ '111') */
+const ambiguousLoose = k => /\d-\d/.test(k) && looseId(k).length < 8;
 export const phoneLast4 = v => { const d = String(v ?? "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : ""; };
 
 /**
@@ -49,6 +54,18 @@ export function matchPrePost(dataset, codebook) {
   for (const [k, qi] of Q.m) {
     if (P.m.has(k)) { pairs.push({ pre: P.m.get(k), post: qi, how: "exact" }); usedPre.add(P.m.get(k)); usedPost.add(qi); }
   }
+  // 구분 기호만 다른 ID: 양쪽에서 유일하고, 한쪽에만 기호가 있고, 짧은 번호가 아닐 때만 자동 연결. 그 밖에는 후보로만 제시
+  const candidates = [];
+  const looseMap = m => { const g = new Map(); for (const k of m.keys()) { const l = looseId(k); g.set(l, [...(g.get(l) || []), k]); } return g; };
+  const LP = looseMap(P.m), LQ = looseMap(Q.m);
+  for (const [l, qs] of LQ) for (const kq of qs) for (const kp of LP.get(l) || []) {
+    const pi = P.m.get(kp), qi = Q.m.get(kq);
+    if (kp === kq || usedPre.has(pi) || usedPost.has(qi)) continue;
+    const bothMarked = kp.includes("-") && kq.includes("-");
+    if (!bothMarked && qs.length === 1 && LP.get(l).length === 1 && !ambiguousLoose(kp) && !ambiguousLoose(kq)) {
+      pairs.push({ pre: pi, post: qi, how: "exact" }); usedPre.add(pi); usedPost.add(qi);
+    } else candidates.push({ pre: pi, post: qi, reason: `구분 기호를 빼면 같은 ID (${kp} ↔ ${kq}) — 같은 사람인지 확인` });
+  }
   // 직원이 확정한 퍼지 매칭
   Object.entries(confirmed).forEach(([pi, qi]) => {
     pi = +pi; qi = +qi;
@@ -56,20 +73,20 @@ export function matchPrePost(dataset, codebook) {
   });
 
   // 퍼지 후보: 키 편집거리 1 (길이 3 이상)
-  const candidates = [];
   const preLeft = [...P.m.entries()].filter(([, i]) => !usedPre.has(i));
   const postLeft = [...Q.m.entries()].filter(([, i]) => !usedPost.has(i));
   if (preLeft.length * postLeft.length <= 250000) {
     for (const [kq, qi] of postLeft) {
       for (const [kp, pi] of preLeft) {
-        if (kq.length >= 3 && Math.abs(kq.length - kp.length) <= 1 && editDistance(kq, kp) === 1) {
+        if (looseId(kq) !== looseId(kp) && kq.length >= 3 && Math.abs(kq.length - kp.length) <= 1 && editDistance(kq, kp) === 1) {
           candidates.push({ pre: pi, post: qi, reason: `키 한 글자 차이 (${kp} ↔ ${kq})` });
         }
       }
     }
   }
+  const openCandidates = candidates.filter(c => !usedPre.has(c.pre) && !usedPost.has(c.post));
   const preOnly = preRows.map((_, i) => i).filter(i => !usedPre.has(i));
   const postOnly = postRows.map((_, i) => i).filter(i => !usedPost.has(i));
   pairs.sort((a, b) => a.post - b.post);
-  return { pairs, preOnly, postOnly, dupPre: P.dup, dupPost: Q.dup, candidates, keyDesc };
+  return { pairs, preOnly, postOnly, dupPre: P.dup, dupPost: Q.dup, candidates: openCandidates, keyDesc };
 }

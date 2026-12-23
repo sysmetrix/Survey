@@ -26,9 +26,19 @@ const opacityStyle = v => { const n = numOr(v); return n != null && n >= 0 && n 
 /** 글꼴 이름 → font-family 값(없거나 '기본' 이면 슬라이드 기본 글꼴 그대로) */
 const fontStack = name => { const n = cleanFontName(name); return n && n !== "기본" ? `'${n}',var(--font)` : ""; };
 
+const CHART_NUMS = ["width", "height", "min", "max", "refValue", "labelWidth", "maxRate", "mostly", "meanI", "meanP"];
+/** 프로젝트 파일에서 온 차트는 믿을 수 없으므로 SVG 속성에 그대로 들어가는 값(숫자·색)만 골라 검사한다. 글자는 svg.js 가 이스케이프 */
+function safeChart(chart, theme) {
+  const opts = { ...(chart.opts || {}), theme };
+  for (const k of CHART_NUMS) if (k in opts) { const n = numOr(opts[k]); if (n === null) delete opts[k]; else opts[k] = n; }
+  if ("barColor" in opts) opts.barColor = cssColor(opts.barColor) || null;
+  const data = Array.isArray(chart.data) ? chart.data.map(d => (d && typeof d === "object" && "color" in d ? { ...d, color: cssColor(d.color) || null } : d)) : chart.data;
+  return { ...chart, data, opts };
+}
+
 function chartInner(el, theme) {
   if (!el.chart) return "";
-  try { return chartSvg({ ...el.chart, opts: { ...(el.chart.opts || {}), theme } }).svg; } catch (e) { return `<p class="s-err">차트를 그리지 못했습니다: ${esc(e.message)}</p>`; }
+  try { return chartSvg(safeChart(el.chart, theme)).svg; } catch (e) { return `<p class="s-err">차트를 그리지 못했습니다: ${esc(e.message)}</p>`; }
 }
 
 /** contenteditable 로 감싼(또는 안 감싼) 표식 문자열 한 조각 — 텍스트·richtext 문단·표 칸이 모두 이 모양을 씀 */
@@ -130,6 +140,7 @@ function elInner(slideId, el, theme, editable) {
   }
 }
 
+const ALIGNS = ["left", "center", "right", "justify"];
 const TEXTUAL = new Set(["text", "richtext"]);
 
 /** 글자 크기는 슬라이드 폭에 비례(cqw) — 화면 크기·썸네일·인쇄·내보내기에서 같은 비율로 보임 */
@@ -142,7 +153,8 @@ function fontSizeStyle(el) {
 /** @param {{id:string,kind:string,x:number,y:number,w:number,h:number,rot?:number,z?:number}[]} elements */
 export function freeElementsHtml(slideId, elements, theme, { editable = false, selectedElId = null } = {}) {
   return (elements || []).map(el => {
-    const style = `left:${el.x}%;top:${el.y}%;width:${el.w}%;height:${el.h}%;transform:rotate(${el.rot || 0}deg);z-index:${el.z || 1};${fontSizeStyle(el)}${TEXTUAL.has(el.kind) ? `text-align:${el.align || "left"};` : ""}`;
+    const n = (k, d = 0) => numOr(el[k], d); // 프로젝트 파일에서 온 값이 style 속성을 깨지 못하도록 숫자만
+    const style = `left:${n("x")}%;top:${n("y")}%;width:${n("w", 10)}%;height:${n("h", 10)}%;transform:rotate(${n("rot")}deg);z-index:${n("z", 1) || 1};${fontSizeStyle(el)}${TEXTUAL.has(el.kind) ? `text-align:${ALIGNS.includes(el.align) ? el.align : "left"};` : ""}`;
     const selected = editable && el.id === selectedElId;
     const handles = editable ? HANDLES.map(h => `<i class="s-el-handle h-${h}" data-handle="${h}"></i>`).join("") + `<i class="s-el-handle h-rot" data-handle="rotate"></i>` : "";
     return `<div class="s-el s-el-${esc(el.kind)}${selected ? " selected" : ""}" data-el-id="${esc(el.id)}" style="${style}">${elInner(slideId, el, theme, editable)}${handles}</div>`;

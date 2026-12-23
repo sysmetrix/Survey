@@ -1,8 +1,9 @@
 // 코드북: 열 역할·척도·영역·사전사후 짝·성과지표 연결 — 모든 분석의 기준
-import { detectColumn, harmonizeScales, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
+import { detectColumn, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "./label-sets.js";
 import { DEFAULT_YEAR_SCHEME } from "./year-bucket.js";
-import { isBlank, hash } from "../core/util.js";
+import { matchPrePost } from "./prepost.js";
+import { isBlank, hash, toNum } from "../core/util.js";
 
 /**
  * 같은 계열 라벨(예: 동의형)을 쓰는 문항들을 모든 응답을 합쳐 한 척도로 통일
@@ -29,6 +30,20 @@ function harmonizeLabelScales(columns, dataset) {
       }
       c.labelAmbiguous = union.ambiguous;
     });
+  }
+}
+
+/** 짝이 되는 문항이 척도인데 이쪽만 값이 한두 가지뿐이라 다르게 판별된 경우(전원 5점, 1·2점만 응답) 척도로 맞춘다 */
+function alignPairRoles(columns, dataset) {
+  for (const c of columns) {
+    if (!c.probeKey || c.labelSetId || !(c.role === "numeric" || c.detected.binary)) continue;
+    const mate = columns.find(o => o.probeKey === c.probeKey && o.probeTime !== c.probeTime && o.role === "likert" && o.scale && !o.labelSetId);
+    if (!mate) continue;
+    const v = dataset.sheets[c.sheet].rows.map(r => toNum(r[c.index])).filter(x => x !== null);
+    if (!v.length || !v.every(x => Number.isInteger(x) && x >= mate.scale.min && x <= Math.max(mate.scale.max, 5))) continue;
+    c.role = "likert"; c.scale = { min: mate.scale.min, max: Math.max(mate.scale.max, ...v) };
+    c.time = c.probeTime; c.pairKey = c.probeKey; c.reverse = mate.reverse; c.isOverall = isOverallHeader(c.header);
+    c.detected.role = "likert"; c.detected.confidence = 0.7; c.detected.reason = "짝이 되는 문항과 같은 척도로 판별";
   }
 }
 
@@ -83,9 +98,9 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
       const vals = sheet.rows.map(r => r[ci]);
       const det = detectColumn(header, vals);
       const t = sheetTime ? { time: sheetTime, retrospective: false, pairKey: normKey(header) } : parseTime(header);
-      const nums = vals.map(Number).filter(Number.isFinite).filter(v => !det.suggestMissing?.includes(String(v)));
+      const nums = vals.map(v => det.labelMap?.[String(v ?? "").trim()] ?? toNum(v)).filter(Number.isFinite).filter(v => !det.suggestMissing?.includes(String(v)));
       columns.push({
-        key: `s${si}c${ci}`, sheet: si, index: ci, header: String(header), label: shortLabel(header),
+        key: `s${si}c${ci}`, sheet: si, index: ci, header: String(header), label: shortLabel(header, { keepTime: !!sheetTime && isLooseTime(header) }),
         role: det.role, scale: det.scale || null, labelMap: det.labelMap || null, labelSetId: det.labelSetId || null, labelAmbiguous: !!det.labelAmbiguous,
         options: det.options || null, delimiter: det.delimiter || null,
         // 헤더에 역문항 표시가 있으면 역채점 (예: "…지루했다(역문항)", "(R)")
@@ -98,16 +113,26 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
         retrospective: !!t?.retrospective,
         isOverall: det.role === "likert" && isOverallHeader(header),
         pii: !!det.pii, kpiIds: [],
+        probeKey: t?.pairKey ?? null, probeTime: t?.time ?? null,
         observedMax: nums.length ? Math.max(...nums) : undefined,
-        detected: { role: det.role, confidence: det.confidence, reason: det.reason, yearKind: det.yearKind || null },
+        detected: { role: det.role, confidence: det.confidence, reason: det.reason, yearKind: det.yearKind || null, binary: !!det.binary },
         yearScheme: det.yearKind ? DEFAULT_YEAR_SCHEME[det.yearKind] : null,
         yearRefYear: null, // null = REF_YEAR(현재 연도) 사용
       });
     });
   });
+  // '사전 안내가 충분했다'처럼 시점 표시로 보기 어렵고 짝도 없는 문항은 보통 문항으로 되돌린다('사전_…'처럼 표시가 분명한 문항은 그대로)
+  if (responseSheets.length === 1) {
+    columns.filter(c => c.probeKey && isLooseTime(c.header) && !columns.some(o => o.probeKey === c.probeKey && o.probeTime !== c.probeTime)).forEach(c => {
+      c.time = null; c.pairKey = null; c.retrospective = false; c.probeKey = null;
+      c.label = shortLabel(c.header, { keepTime: true });
+    });
+  }
+  alignPairRoles(columns, dataset);
   harmonizeScales(columns);
+  harmonizePairScales(columns);
   harmonizeLabelScales(columns, dataset);
-  columns.forEach(c => delete c.observedMax);
+  markGuessedScales(columns);
 
   // 사전/사후 시트는 동일 문항명(pairKey)끼리 짝, 척도가 아닌 열도 sheet 기준으로 구분
   const design = inferDesign(columns, responseSheets.length);
@@ -116,7 +141,12 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
   columns.forEach(c => { if (c.domain) c.domain = domains.find(d => d.name === c.domain).id; });
 
   // ID 열 (사전/사후 매칭용)
-  const idCols = responseSheets.map(si => columns.find(c => c.sheet === si && c.role === "id")?.key || null);
+  // 여러 개면 중복이 적은 열을 우선한다
+  const uniqueRatio = c => { const v = dataset.sheets[c.sheet].rows.map(r => r[c.index]).filter(x => !isBlank(x)).map(String); return v.length ? new Set(v).size / v.length : 0; };
+  const idCols = responseSheets.map(si => {
+    const ids = columns.filter(c => c.sheet === si && c.role === "id");
+    return (ids.find(c => uniqueRatio(c) >= 0.9) || ids[0])?.key || null;
+  });
 
   // 자동 판별 원본값 스냅샷 — 문항 설정 화면의 열별 '자동으로 되돌리기'에서 기준으로 사용(영역은 그 사이 이름이 바뀔 수 있어 id 대신 이름으로 저장)
   columns.forEach(c => {
@@ -125,7 +155,9 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
       labelMap: c.labelMap ? { ...c.labelMap } : null, labelSetId: c.labelSetId, labelAmbiguous: c.labelAmbiguous,
       reverse: c.reverse, domainName: c.domain ? domains.find(d => d.id === c.domain)?.name ?? null : null,
       time: c.time, isOverall: c.isOverall, yearScheme: c.yearScheme, yearRefYear: c.yearRefYear,
+      scaleGuessed: !!c.scaleGuessed,
     };
+    ["observedMax", "probeKey", "probeTime", "scaleGuessed"].forEach(k => delete c[k]);
   });
 
   return {
@@ -185,6 +217,9 @@ export function lintCodebook(codebook) {
   if (codebook.design !== "single" && !pairsOf(codebook).length) warn.push({ level: "warn", msg: "사전·사후로 짝지어진 문항이 없습니다." });
   const amb = cols.filter(c => c.role === "likert" && c.labelAmbiguous);
   if (amb.length) warn.push({ level: "warn", msg: `'보통' 응답이 없어 4점/5점 척도가 불분명한 문항 ${amb.length}개(${amb.slice(0, 3).map(c => c.label).join(", ")}${amb.length > 3 ? " 등" : ""}): 설문지의 보기 수를 확인하고 필요하면 척도 범위와 '보기 점수'를 고치세요.` });
+  // 직원이 범위를 고친 문항(자동 추정값과 다름)은 확인된 것으로 보고 빼 준다
+  const guessed = cols.filter(c => c.role === "likert" && c.auto?.scaleGuessed && c.scale && c.scale.min === c.auto.scale?.min && c.scale.max === c.auto.scale?.max);
+  if (guessed.length) warn.push({ level: "warn", code: "scale-guessed", msg: `숫자 응답만 보고 척도 범위를 추정한 문항 ${guessed.length}개(${guessed.slice(0, 3).map(c => `${c.label} ${c.scale.min}~${c.scale.max}점`).join(", ")}${guessed.length > 3 ? " 등" : ""}): 100점 환산이 달라질 수 있으니 설문지의 최저·최고점을 확인하세요.` });
   const pii = cols.filter(c => c.pii);
   if (pii.length) warn.push({ level: "info", msg: `개인정보 추정 열 ${pii.length}개(${pii.map(c => c.label).join(", ")})는 분석에서 제외되며 화면에 마스킹됩니다.` });
   return warn;
@@ -218,7 +253,26 @@ export function applySavedCodebook(saved, dataset) {
   if (saved.improvements) fresh.improvements = structuredClone(saved.improvements);
   if (saved.calculationNotice) fresh.calculationNotice = saved.calculationNotice;
   fresh.design = saved.design || fresh.design;
+  fresh.pairing = restorePairing(saved, fresh, keyMap, dataset);
   return { codebook: fresh, matched, total: fresh.columns.length, keyMap };
+}
+
+/** 저장된 응답자 매칭 설정(ID 열·조합 키·직접 확정한 짝)을 새 열 키로 옮긴다 */
+function restorePairing(saved, fresh, keyMap, dataset) {
+  const old = saved.pairing;
+  if (!old) return fresh.pairing;
+  const pairing = {
+    ...fresh.pairing,
+    idKeys: fresh.pairing.idKeys.map((k, i) => keyMap[old.idKeys?.[i]] || k),
+    compositeKeys: (old.compositeKeys || []).map(c => ({ ...c, pre: keyMap[c.pre], post: keyMap[c.post] })).filter(c => c.pre && c.post),
+  };
+  // 확정한 짝은 행 번호로 저장되므로 같은 파일이고 지금도 유사 ID 후보인 짝만 되살린다(다른 응답자끼리 이어지지 않도록)
+  const confirmed = Object.entries(old.confirmed || {});
+  if (confirmed.length && fresh.design === "prepost-sheets" && saved.fileName === dataset.fileName && saved.headersHash === fresh.headersHash) {
+    const cands = new Set(matchPrePost(dataset, { ...fresh, pairing }).candidates.map(c => `${c.pre}|${c.post}`));
+    pairing.confirmed = Object.fromEntries(confirmed.filter(([a, b]) => cands.has(`${a}|${b}`)));
+  }
+  return pairing;
 }
 
 export const isBlankRow = row => row.every(isBlank);

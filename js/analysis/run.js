@@ -7,6 +7,7 @@ import { pearson } from "../stats/correlation.js";
 import { ols } from "../stats/regression.js";
 import { cronbachAlpha } from "../stats/reliability.js";
 import { mean } from "../stats/descriptive.js";
+import { josa } from "../narrative/josa.js";
 
 /** scoreBasis: "exact"(반올림 전 평균으로 환산) | "rounded"(반올림 후 평균으로 환산) — 정렬·수준 판정·성과지표 판정은 여기서 정해진 환산 점수를 그대로 따른다 */
 export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact" } = {}) {
@@ -41,7 +42,7 @@ export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact
       pts.forEach(p => {
         p.quadrant = p.importance >= mI ? (p.performance >= mP ? "유지·강화" : "집중 개선") : (p.performance >= mP ? "과잉 투자 점검" : "점진 개선");
       });
-      ipa = { points: pts, meanPerformance: mP, meanImportance: mI, importanceMethod: `'${overallItem.label}'과의 상관계수(도출 중요도)` };
+      ipa = { points: pts, meanPerformance: mP, meanImportance: mI, importanceMethod: `${josa(`‘${overallItem.label}’`, "과")}의 상관계수(도출 중요도)` };
     }
   }
 

@@ -115,7 +115,7 @@ export function leadingNumber(v) {
   const s = String(v ?? "").trim();
   const c = CIRCLED.indexOf(s[0]);
   if (c >= 0) return c + 1;
-  const m = s.match(/^[(\[]?\s*(\d{1,2})\s*(?:[)\].:점]|$|\s)/);
+  const m = s.match(/^[(\[]?\s*(\d{1,2})\s*(?:[)\].점]|:(?!\d)|$|\s)/);
   return m ? Number(m[1]) : null;
 }
 

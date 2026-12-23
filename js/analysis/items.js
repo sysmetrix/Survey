@@ -11,6 +11,23 @@ export const score100 = (m, min, max, basis = "exact") => {
   return Math.round((round(m, 2) - min) / (max - min) * 100 * 1e9) / 1e9;
 };
 
+const Z95 = 1.959963984540054;
+/** 비율의 Wilson 95% 신뢰구간(%, [하한, 상한]) — 표본이 작거나 0·100%에 가까워도 구간이 무너지지 않음 */
+export function wilsonCi(k, n) {
+  if (!(n > 0)) return [NaN, NaN];
+  const p = k / n, z2 = Z95 * Z95, den = 1 + z2 / n;
+  const mid = (p + z2 / (2 * n)) / den, half = Z95 * Math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / den;
+  return [Math.max(0, mid - half) * 100, Math.min(1, mid + half) * 100];
+}
+
+/** NPS 95% 신뢰구간 — 조정 Wald(가상 응답 3건을 추천·중립·비추천에 0.75·1.5·0.75로 더함). 전원 추천이어도 폭이 0이 되지 않음 */
+export function npsInterval(pro, det, n) {
+  if (!(n > 0)) return [NaN, NaN];
+  const m = n + 3, p = (pro + 0.75) / m, q = (det + 0.75) / m, est = (pro - det) / n * 100;
+  const mid = (p - q) * 100, half = Z95 * Math.sqrt((p + q - (p - q) ** 2) / m) * 100;
+  return [Math.max(-100, Math.min(est, mid - half)), Math.min(100, Math.max(est, mid + half))];
+}
+
 /** 척도 문항 1개 요약 */
 export function itemStats(survey, col, { scoreBasis = "exact" } = {}) {
   const { values, missing, invalid } = survey.column(col.key);
@@ -20,13 +37,14 @@ export function itemStats(survey, col, { scoreBasis = "exact" } = {}) {
   const levels = Array.from({ length: max - min + 1 }, (_, i) => min + i);
   const freq = frequency(v, levels);
   const topMin = max - 1, bottomMax = min + 1; // Top2 / Bottom2
-  const top2 = v.length ? v.filter(x => x >= topMin).length / v.length * 100 : NaN;
+  const nTop2 = v.filter(x => x >= topMin).length;
+  const top2 = v.length ? nTop2 / v.length * 100 : NaN;
   const bottom2 = v.length ? v.filter(x => x <= bottomMax).length / v.length * 100 : NaN;
   const mid = (min + max) / 2;
   return {
     key: col.key, label: col.label, header: col.header, domain: col.domain, reverse: col.reverse, isOverall: col.isOverall,
     ...d, obsMin: d.min, obsMax: d.max, min, max, // min/max = 척도 범위 (관측값은 obsMin/obsMax)
-    score100: score100(d.mean, min, max, scoreBasis), top2, bottom2,
+    score100: score100(d.mean, min, max, scoreBasis), top2, top2Ci: wilsonCi(nTop2, v.length), bottom2,
     neutral: Number.isInteger(mid) && v.length ? v.filter(x => x === mid).length / v.length * 100 : 0,
     freq, missing, invalid, nTotal: survey.n,
   };
@@ -80,7 +98,7 @@ export function domainStats(survey, items, { scoreBasis = "exact" } = {}) {
       min: sameScale ? cols[0].scale.min : null, max: sameScale ? cols[0].scale.max : null,
       // 반올림 후 기준: 표에 적힌 평균(문항 평균의 평균)으로 환산. 척도가 섞인 영역은 응답자별 0~1 정규화 평균 그대로
       score100: scoreBasis === "rounded" && sameScale ? score100(meanOfItems, cols[0].scale.min, cols[0].scale.max, "rounded") : d.mean, sd100: d.sd,
-      mean: meanOfItems,
+      mean: sameScale ? meanOfItems : NaN, // 5점·10점 척도의 원점수 평균을 섞은 값은 뜻이 없음
       top2: mean(its.map(it => it.top2)),
       alpha: rel?.alpha ?? null, reliability: rel,
     };
@@ -97,12 +115,26 @@ export function npsStats(survey, col) {
   const n = v.length;
   const pro = v.filter(x => x >= 9).length, pas = v.filter(x => x >= 7 && x <= 8).length, det = v.filter(x => x <= 6).length;
   return {
-    key: col.key, label: col.label, n, mean: mean(v),
+    key: col.key, label: col.label, time: col.time || null, n, mean: mean(v),
     promoters: n ? pro / n * 100 : NaN, passives: n ? pas / n * 100 : NaN, detractors: n ? det / n * 100 : NaN,
-    nps: n ? (pro - det) / n * 100 : NaN,
+    nps: n ? (pro - det) / n * 100 : NaN, npsCi: npsInterval(pro, det, n),
     freq: frequency(v, Array.from({ length: 11 }, (_, i) => i)),
   };
 }
+
+/** 대표로 쓸 NPS 문항 — 사전·사후를 모두 물었으면 사후만 (사전 문항이 대표값이 되거나 두 시점이 평균되지 않도록) */
+export function currentNps(list) {
+  const now = (list || []).filter(x => x.time !== "pre");
+  return now.length ? now : list || [];
+}
+/** NPS 문항의 시점 표시: 사전·사후가 함께 있거나 사전만 있을 때 붙임 */
+export function npsTimeTag(item, list) {
+  const both = list.some(x => x.time === "pre") && list.some(x => x.time === "post");
+  return item.time === "pre" ? "(사전)" : both && item.time === "post" ? "(사후)" : "";
+}
+
+/** 요약에 쓰는 이름: "순추천지수(NPS)" / "순추천지수(NPS, 사후)" */
+export const npsHeadline = (item, list) => { const tag = npsTimeTag(item, list).slice(1, -1); return `순추천지수(NPS${tag ? `, ${tag}` : ""})`; };
 
 /** 복수응답 (분모: 해당 문항 응답자) */
 export function multiStats(survey, col) {

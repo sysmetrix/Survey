@@ -223,7 +223,7 @@ test("불러오기 움직임: 줄이기(reduce)이면 아무것도 켜지 않고
     assert.equal(motionAllowed(), true);
   } finally { globalThis.matchMedia = saved; }
   assert.equal(startLoadMotion(null)(), undefined, "대상이 없어도 안전");
-  assert.ok(ENTRANCE_MS > 3000 && ENTRANCE_MS < 6000);
+  assert.ok(ENTRANCE_MS > 1000 && ENTRANCE_MS <= 2000, "파일 놓는 칸·샘플을 2초 넘게 기다리게 하지 않는다");
 });
 
 test("불러오기 mount/unmount: 본문 표시 클래스를 붙였다 떼고, 몇 번을 다시 그려도 안전", () => {

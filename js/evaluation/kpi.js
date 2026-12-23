@@ -2,6 +2,8 @@
 import { mean } from "../stats/descriptive.js";
 import { DEFAULT_THRESHOLDS, judgeWord } from "../narrative/vocab.js";
 import { normKey } from "../model/detect.js";
+import { currentNps, npsTimeTag } from "../analysis/items.js";
+import { round } from "../core/util.js";
 
 export const METRICS = {
   manual: { label: "직접 입력(실적값)", unit: "", kind: "manual" },
@@ -121,18 +123,22 @@ export function kpiActual(kpi, analysis, codebook) {
       return { value: item[map[kpi.metric]], n: item.n, facts: `${item.label} (n=${item.n}, ${m.formula})` };
     }
     if (kpi.metric === "nps") {
-      const list = tgt.type === "items" ? analysis.nps.filter(x => tgt.ids.includes(x.key)) : analysis.nps;
+      const list = currentNps(tgt.type === "items" ? analysis.nps.filter(x => tgt.ids.includes(x.key)) : analysis.nps);
       if (!list.length) return { error: "NPS 문항 없음" };
-      return { value: mean(list.map(x => x.nps)), n: list[0].n, facts: `${list.map(x => x.label).join(", ")} (n=${list[0].n})` };
+      return { value: mean(list.map(x => x.nps)), n: list[0].n, facts: `${list.map(x => x.label + npsTimeTag(x, analysis.nps)).join(", ")} (n=${list[0].n})` };
     }
     let items;
     if (tgt.type === "all") items = analysis.items.filter(it => !it.isOverall);
     else if (tgt.type === "domain") items = analysis.items.filter(it => it.domain === tgt.ids[0]);
     else items = analysis.items.filter(it => tgt.ids.includes(it.key));
     if (!items.length) return { error: "대상 만족도 문항 없음 (사전·사후 문항은 변화 지표를 사용)" };
+    if (kpi.metric === "mean" && items.some(it => it.min !== items[0].min || it.max !== items[0].max)) return { error: "척도 범위가 다른 문항이 섞여 원점수 평균을 낼 수 없음(100점 환산 지표를 사용)" };
+    // 전체·영역의 100점 환산은 만족도 장과 같은 값(응답자별 평균)을 써야 무응답이 있을 때도 두 곳의 점수가 같음
+    const group = kpi.metric !== "score100" ? null : tgt.type === "all" ? analysis.total : tgt.type === "domain" ? analysis.domains?.find(d => d.id === tgt.ids[0]) : null;
+    if (group && Number.isFinite(group.score100)) return { value: group.score100, n: group.n, facts: `${items.length === 1 ? items[0].label : `${tgt.label} ${items.length}개 문항의 응답자별 평균`} (n=${group.n}, ${m.formula})` };
     const vals = items.map(it => it[kpi.metric]);
     const n = Math.min(...items.map(it => it.n));
-    return { value: mean(vals), n, facts: `${items.length === 1 ? items[0].label : `${tgt.label} ${items.length}개 문항 평균`} (n=${n}, ${m.formula})` };
+    return { value: mean(vals), n, ci: kpi.metric === "top2" && items.length === 1 ? items[0].top2Ci : null, facts: `${items.length === 1 ? items[0].label : `${tgt.label} ${items.length}개 문항 평균`} (n=${n}, ${m.formula})` };
   }
 
   // 사전·사후
@@ -168,6 +174,21 @@ export function achievementRate(actual, target, direction = "up") {
   return actual * 100 / target;
 }
 
+/** 표시용 달성률(소수 첫째 자리) — 기준에 못 미쳤는데 반올림으로 기준에 닿아 보이면 한 단계 낮춰 적음(99.96 → 99.9) */
+export function shownRate(r, thresholds = DEFAULT_THRESHOLDS) {
+  if (!Number.isFinite(r.rate)) return NaN;
+  const v = round(r.rate, 1);
+  const limit = r.judgment === "대체로 달성" ? thresholds.kpiAchieved : r.judgment === "미달성" ? thresholds.kpiMostly : Infinity;
+  return v >= limit ? round(Math.ceil(limit * 10) / 10 - 0.1, 1) : v;
+}
+
+/** 달성률 문구 — 달성률이 없는 지표는 이유를 적음("-%" 방지) */
+export function kpiRateText(r, thresholds = DEFAULT_THRESHOLDS) {
+  if (Number.isFinite(r.rate)) return `${shownRate(r, thresholds).toFixed(1)}%`;
+  if (r.criterion) return r.judgment === "달성" ? "기준 충족" : "기준 미충족";
+  return r.judgment === "목표 미설정" ? "목표 미설정" : "측정 불가";
+}
+
 export function evaluateKpis(kpis, analysis, codebook, thresholds = DEFAULT_THRESHOLDS) {
   const results = (kpis || []).map(k => {
     const target = k.target === null || k.target === "" ? NaN : Number(k.target);
@@ -178,7 +199,9 @@ export function evaluateKpis(kpis, analysis, codebook, thresholds = DEFAULT_THRE
     const targetCaution = targetAdequacy(target, k.prevActual === null || k.prevActual === "" ? NaN : Number(k.prevActual), k.direction);
     const criterion = Number.isFinite(target) && target <= 0;
     const judgment = criterion ? ((k.direction === "down" ? a.value <= target : a.value >= target) ? "달성" : "미달성") : Number.isFinite(target) ? judgeWord(rate, thresholds) : "목표 미설정";
-    return { ...k, unit, targetValue: target, actualValue: a.value, n: a.n, p: a.p, facts: a.facts, rate, targetCaution, judgment, calculationVersion: "2", criterion, error: null };
+    // 판정은 그대로 두고, 목표가 신뢰구간 안이면 우연히 갈릴 수 있는 차이임을 근거에 적음
+    const nearTarget = Number.isFinite(target) && Array.isArray(a.ci) && target >= a.ci[0] && target <= a.ci[1];
+    return { ...k, unit, targetValue: target, actualValue: a.value, n: a.n, p: a.p, facts: `${a.facts}${nearTarget ? " (목표가 표본 오차 범위 안)" : ""}`, rate, targetCaution, judgment, calculationVersion: "2", criterion, error: null };
   });
   const measured = results.filter(r => Number.isFinite(r.rate) || r.criterion);
   const achieved = measured.filter(r => r.judgment === "달성").length;

@@ -157,3 +157,12 @@ test("편집 모드: contenteditable·핸들·선택 표시 유지, 서식 필�
   const tbl = html({ kind: "table", rows: [["a"]], fontSize: 2 }, { editable: true });
   assert.match(tbl, /<td><span class="r-txt" contenteditable="true"/);
 });
+
+test("프로젝트 파일에 심은 위치·정렬·차트 값으로 태그나 이벤트를 넣을 수 없다", () => {
+  const evil = `1"><img src=x onerror=alert(1)>`;
+  const bad = v => assert.doesNotMatch(v, /<img|onerror/i);
+  for (const k of ["x", "y", "w", "h", "rot", "z", "align", "fontSize"]) bad(freeElementsHtml("s", [{ id: "a", kind: "text", markup: "가", x: 1, y: 1, w: 10, h: 10, [k]: evil }], "light"));
+  for (const k of ["width", "height", "labelWidth", "min", "max", "refValue", "barColor"]) bad(freeElementsHtml("s", [{ id: "a", kind: "chart", x: 1, y: 1, w: 10, h: 10, chart: { kind: "hbar", data: [{ label: "가", value: 3 }], opts: { [k]: evil } } }], "light"));
+  bad(freeElementsHtml("s", [{ id: "a", kind: "chart", chart: { kind: "hbar", data: [{ label: evil.replace(/<img|onerror/g, "x"), value: 3, color: evil }], opts: {} } }], "light"));
+  assert.match(freeElementsHtml("s", [{ id: "a", kind: "text", markup: "가", x: 5, y: 6, w: 70, h: 8, align: "center" }], "light"), /left:5%;top:6%;width:70%;height:8%.*text-align:center/);
+});

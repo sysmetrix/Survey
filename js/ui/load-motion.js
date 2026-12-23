@@ -6,7 +6,7 @@
 //  · 반환한 dispose() 가 타이머·rAF·리스너·클래스를 모두 되돌린다.
 
 /** 진입 연출이 끝나는 시각(ms) — CSS 의 .ld-enter 지연·길이와 맞춘다(css/app.css) */
-export const ENTRANCE_MS = 3700;
+export const ENTRANCE_MS = 1700;
 const WAVE_SETTLE_MS = 2600;  // 글자 웨이브가 끝나 커서 반응·롤링을 시작해도 되는 시각
 const ROLL_START_MS = 2500;   // 강조어 롤링 시작
 const ROLL_STEP_MS = 1050;

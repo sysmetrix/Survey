@@ -41,25 +41,34 @@ export const f2 = x => (Number.isFinite(x) ? round(x, 2).toFixed(2) : "-");
 export const f2b = x => (Number.isFinite(x) ? round(x, 2).toFixed(2).replace(/^(-?)0\./, "$1.") : "-");
 export const f1 = x => (Number.isFinite(x) ? round(x, 1).toFixed(1) : "-");
 export const f0 = x => (Number.isFinite(x) ? String(Math.round(x)) : "-");
-export const signed = (x, d = 2) => (Number.isFinite(x) ? (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(round(x, d)).toFixed(d) : "-");
+/** 부호는 반올림한 값으로 정함 (−0.003 이 "−0.00"으로 적히지 않도록) */
+export const signed = (x, d = 2) => { if (!Number.isFinite(x)) return "-"; const r = round(x, d); return (r > 0 ? "+" : r < 0 ? "−" : "") + Math.abs(r).toFixed(d); };
 export const pText = p => (!Number.isFinite(p) ? "-" : p < 0.001 ? "p<.001" : `p=${round(p, 3).toFixed(3).replace(/^0/, "")}`);
 export const sigStar = p => (!Number.isFinite(p) ? "" : p < 0.001 ? "***" : p < 0.01 ? "**" : p < 0.05 ? "*" : "");
 
 /** 검정통계량 숫자 (순위합 V·W 는 정수 표기) */
-export const statNum = test => (["V", "W", "U"].includes(test.statLabel) && Number.isFinite(test.stat) ? String(Math.round(test.stat * 2) / 2) : round(test.stat, 2).toFixed(2));
+export const statNum = test => (!Number.isFinite(test.stat) ? "-" : ["V", "W", "U"].includes(test.statLabel) && Number.isFinite(test.stat) ? String(Math.round(test.stat * 2) / 2) : round(test.stat, 2).toFixed(2));
 
-/** 검정 결과 괄호 표기: (t=4.12, p<.001, d=0.71, 95%CI[0.32, 1.10]) */
+/** 효과크기 이름 — 순위 검정(Wilcoxon·Mann-Whitney)의 r 은 상관계수가 아니라 순위이연 r 이므로 구분해 적음 */
+export const effectNameOf = test => (test?.effectName === "r" && ["V", "W", "U"].includes(test.statLabel) ? "순위이연 r" : test?.effectName || "");
+/** 95% 신뢰구간 "[0.32, 1.10]" (값이 없으면 빈 문자열) */
+export const ciText = (ci, fmt = f2) => (Array.isArray(ci) && ci.length === 2 && ci.every(Number.isFinite) ? `[${fmt(ci[0])}, ${fmt(ci[1])}]` : "");
+
+/** 검정 결과 괄호 표기: (t=4.12, p<.001, d=0.71, 평균차 95% CI[0.32, 1.10]) — 구간은 효과크기가 아니라 평균 차이의 것 */
 export function statParen(test) {
   if (!test) return "";
   const parts = [];
   if (Number.isFinite(test.stat)) parts.push(`${test.statLabel}=${statNum(test)}`);
   parts.push(pText(test.p));
-  if (Number.isFinite(test.effect)) parts.push(`${test.effectName}=${round(test.effect, 2).toFixed(2)}`);
-  if (Array.isArray(test.ci) && test.ci.every(Number.isFinite)) parts.push(`95%CI[${round(test.ci[0], 2).toFixed(2)}, ${round(test.ci[1], 2).toFixed(2)}]`);
+  if (Number.isFinite(test.effect)) parts.push(`${effectNameOf(test)}=${f2(test.effect)}`);
+  if (ciText(test.ci)) parts.push(`평균차 95% CI${ciText(test.ci)}`);
   return `(${parts.join(", ")})`;
 }
 
-export const sigPhrase = p => (Number.isFinite(p) && p < 0.05 ? "통계적으로 유의함" : "통계적으로 유의한 차이는 확인되지 않음");
+/** p 를 낼 수 없으면(모두 같은 폭으로 변해 분산이 0인 경우 등) '유의하지 않음'과 구분해 적음 */
+export const sigPhrase = p => (!Number.isFinite(p) ? "검정할 수 없어 통계적 유의성은 판단하지 않음" : p < 0.05 ? "통계적으로 유의함" : "통계적으로 유의한 차이는 확인되지 않음");
+/** 표의 검정 칸: "t=4.12", 계산할 수 없으면 "검정 불가" */
+export const statCell = test => (Number.isFinite(test?.stat) ? `${test.statLabel}=${statNum(test)}` : "검정 불가");
 
 /**
  * 본문 유의성 판단에 쓸 유의확률 — 여러 검정을 반복한 결과(문항·영역·집단 비교)는 Holm 보정값,

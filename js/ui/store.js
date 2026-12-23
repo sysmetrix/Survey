@@ -158,13 +158,12 @@ export function applyProject(p) {
 let lastAnalysisKey = null;
 const analysisDataKey = () => JSON.stringify([state.dataset?.fileName ?? "", state.codebook?.headersHash ?? "", (state.dataset?.sheets || []).map(s => s.rows?.length ?? 0)]);
 
-/** 분석 파이프라인 (변경 시에만 재계산) */
-export function compute() {
-    if (!state.dataset || !state.codebook) return null;
-    const visibilityKey = featureVisibilityKey();
-    if (!state.dirty && state.results && state.results.visibilityKey === visibilityKey) return state.results;
-  const t0 = performance.now();
-  const cb = state.codebook;
+/** 통계 계산(가장 오래 걸림) 결과 보관 — 기관명·성과지표·문장처럼 통계와 무관한 변경에서는 다시 계산하지 않는다.
+ *  코드북은 화면에서 제자리 수정되므로 객체가 아니라 내용으로 비교한다. */
+let statsCache = { dataset: null, key: "", value: null };
+function computeStats() {
+  const cb = state.codebook, key = JSON.stringify([cb, state.excludeStraight, state.settings.scoreBasis]);
+  if (statsCache.dataset === state.dataset && statsCache.key === key) return statsCache.value;
   let survey = buildSurvey(state.dataset, cb);
   const straight = survey.straightLiners.length;
   let excludedCount = 0;
@@ -174,6 +173,18 @@ export function compute() {
   }
   const analysis = analyzeSurvey(survey, { scoreBasis: state.settings.scoreBasis });
   if (excludedCount) analysis.meta.straightLiners = straight;
+  statsCache = { dataset: state.dataset, key, value: { survey, analysis, straight, excludedCount } };
+  return statsCache.value;
+}
+
+/** 분석 파이프라인 (변경 시에만 재계산) */
+export function compute() {
+    if (!state.dataset || !state.codebook) return null;
+    const visibilityKey = featureVisibilityKey();
+    if (!state.dirty && state.results && state.results.visibilityKey === visibilityKey) return state.results;
+  const t0 = performance.now();
+  const cb = state.codebook;
+  const { survey, analysis, straight, excludedCount } = computeStats();
   const kpis = state.kpis.filter(k => k.name);
   const evaluation = kpis.length ? evaluateKpis(kpis, analysis, cb, state.settings.thresholds) : null;
   const lint = kpis.length || state.logicModel.goals.length ? lintEvaluation(state.logicModel, kpis, cb, analysis, state.settings.thresholds) : [];
