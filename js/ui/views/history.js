@@ -1,7 +1,7 @@
 // 작업 내역 화면: 프로젝트별 버전 타임라인 · 변경 내용 비교 · 복원 · 고정 · 백업 · 보관 규칙 · 저장 공간
 import { state } from "../store.js";
 import {
-  cache, prefs, savePrefs, listSnapshots, saveSnapshot, restoreSnapshot, resumeProject, deleteSnapshots, updateSnapshot, renameProject, deleteProject,
+  cache, prefs, savePrefs, listSnapshots, projectForCarry, saveSnapshot, restoreSnapshot, resumeProject, deleteSnapshots, updateSnapshot, renameProject, deleteProject,
   diffFor, exportBackup, importBackup, clearAllHistory, requestPersist, canUndo, canRedo, relTime, fmtDateTime, fmtBytes, v4Legacy, v4Export, v4Delete,
 } from "../history/manager.js";
 import { projectIdOf, KIND_LABEL, diffCount } from "../../history/snapshot.js";
@@ -119,7 +119,7 @@ export function render() {
     <section class="card">
       ${sel ? `<div class="row between wrap gap">
           <div><h2 class="flush">${esc(sel.name)}</h2><p class="small muted">${esc(summaryLine(sel.summary))}</p></div>
-          <div class="row gap wrap"><button class="btn sm" data-act="hist-resume" data-id="${esc(sel.id)}">분석 계속</button><button class="btn sm primary" data-act="hist-present" data-id="${esc(sel.id)}" ${sel.hasData ? "" : "disabled"}>${icon("play", 14)}발표 시작</button><button class="btn sm ghost" data-act="hist-rename" data-id="${esc(sel.id)}">이름 바꾸기</button><button class="btn sm ghost danger" data-act="hist-del-project" data-id="${esc(sel.id)}">작업 삭제</button></div>
+          <div class="row gap wrap"><button class="btn sm" data-act="hist-resume" data-id="${esc(sel.id)}">분석 계속</button><button class="btn sm" data-act="hist-carry" data-id="${esc(sel.id)}" data-tip="문항 설정·성과지표·서식만 이어받아 새 응답 파일을 분석합니다. 이 작업은 그대로 남습니다.">새 자료로 시작</button><button class="btn sm primary" data-act="hist-present" data-id="${esc(sel.id)}" ${sel.hasData ? "" : "disabled"}>${icon("play", 14)}발표 시작</button><button class="btn sm ghost" data-act="hist-rename" data-id="${esc(sel.id)}">이름 바꾸기</button><button class="btn sm ghost danger" data-act="hist-del-project" data-id="${esc(sel.id)}">작업 삭제</button></div>
         </div>
         ${sel.id !== currentPid ? `<p class="hint small">${state.dataset ? "지금 열린 설문과 다른 작업입니다." : "설문 파일이 열려 있지 않습니다."} ${sel.hasData ? "원자료와 최신 설정을 바로 복원할 수 있습니다." : "같은 설문 파일을 다시 연결하면 저장된 설정이 적용됩니다."}</p>` : ""}
         ${timelineHtml(sel)}` : `<p class="muted">왼쪽에서 작업을 선택하세요.</p>`}
@@ -151,6 +151,10 @@ async function doRestore(id, passphrase = "") {
 export const actions = {
   "hist-select": el => { selectProject(el.dataset.id); refresh(); },
   "hist-resume": async el => openProject(el.dataset.id, "dash"),
+  "hist-carry": async el => {
+    try { state.pendingCarry = await projectForCarry(el.dataset.id); state.pendingProject = null; go("load"); }
+    catch (e) { toast(e.message, "bad"); }
+  },
   "hist-present": async el => openProject(el.dataset.id, "present"),
   "hist-query": el => { view.query = el.value; refresh(); },
   "hist-data-toggle": el => { const p = document.getElementById("versionPass"); if (p) { p.hidden = !el.checked; if (el.checked) p.focus(); } },
@@ -175,7 +179,7 @@ export const actions = {
   "hist-restore": async el => {
     const s = snapById(el.dataset.id);
     if (!s) return;
-    const sameData = state.codebook && state.codebook.headersHash === s.data?.codebook?.headersHash;
+    const sameData = state.codebook && projectIdOf(state.codebook) === projectIdOf(s.data?.codebook);
     if (!sameData && s.hasData && s.dataEnc?.v !== 2) { view.askPass = s.id; refresh(); setTimeout(() => document.getElementById("restorePass")?.focus(), 0); return; }
     if (state.dataset && !sameData && !confirm("지금 열린 설문과 다른 작업입니다. 현재 설정을 이 버전으로 바꿀까요? (현재 작업은 자동 저장된 내역에 남아 있습니다)")) return;
     await doRestore(s.id);

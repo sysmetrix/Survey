@@ -1,6 +1,7 @@
 // 서비스워커 사전 캐시 목록·리비전 계산 (tools/build-sw.mjs, tests/static/pwa.test.js 공용) — 저장소 루트에서 실행
 import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 
 async function walk(dir, filter) {
   const out = [];
@@ -12,6 +13,33 @@ async function walk(dir, filter) {
   return out;
 }
 
+/** 진입 모듈에서 정적 import 로 이어지는 모듈 전부(가까운 것부터). 화면별 지연 로딩(import())은 넣지 않는다 */
+export async function staticGraph(entry) {
+  const seen = [entry];
+  for (let i = 0; i < seen.length; i++) {
+    const src = await readFile(seen[i], "utf8");
+    for (const m of src.matchAll(/^\s*(?:import|export)\b[^;"']*?\bfrom\s*"(\.[^"]+)"|^\s*import\s*"(\.[^"]+)"/gm)) {
+      const p = posix.join(posix.dirname(seen[i]), m[1] || m[2]);
+      if (!seen.includes(p)) seen.push(p);
+    }
+  }
+  return seen;
+}
+
+const PRE_START = "  <!-- <modulepreload by tools/build-sw.mjs> -->", PRE_END = "  <!-- </modulepreload> -->";
+/** index.html 에 첫 화면 모듈 미리 읽기 목록을 채운 결과 (\n 기준) — 모듈이 모듈을 부르는 왕복을 줄인다 */
+export async function buildIndexSource(html) {
+  const links = (await staticGraph("js/main.js")).slice(1).map(p => `  <link rel="modulepreload" href="${p}">`);
+  const i = html.indexOf(PRE_START), j = html.indexOf(PRE_END);
+  if (i < 0 || j < 0) throw new Error("index.html 의 modulepreload 표시를 찾지 못함");
+  return `${html.slice(0, i)}${PRE_START}\n${links.join("\n")}\n${html.slice(j)}`;
+}
+
+// 관리자 화면은 직원이 쓰지 않아 설치 때 받지 않는다(들어가면 네트워크로 받음)
+const ADMIN_VIEW = /^js\/ui\/views\/admin(\.js$|\/)/;
+// 앱 화면이 쓰지 않는 그림: 공유 미리보기, 설치할 때 운영체제가 따로 받는 마스커블 아이콘
+const NOT_ON_SCREEN = /(og-image\.png|icon-maskable(-512)?\.(png|svg))$/;
+
 /** 앱 셸: 화면·스타일·모듈·라이브러리·아이콘·샘플 (글꼴 조각은 사용 시 캐시) */
 export async function collectAssets() {
   const list = [
@@ -19,9 +47,8 @@ export async function collectAssets() {
     "vendor/papaparse-5.4.1.min.js", "vendor/xlsx-0.20.3.full.min.js", "vendor/jszip-3.10.1.min.js",
     "vendor/fonts/pretendard-gov/pretendard-gov-dynamic-subset.css",
     ...await walk("css", p => p.endsWith(".css")),
-    ...await walk("js", p => p.endsWith(".js")),
-    // og-image.png 는 공유 미리보기(카카오톡 등) 전용이라 앱 화면에서는 쓰지 않는다 — 설치 때 내려받지 않도록 뺀다
-    ...await walk("icons", p => /\.(png|svg)$/.test(p) && !p.endsWith("og-image.png")),
+    ...await walk("js", p => p.endsWith(".js") && !ADMIN_VIEW.test(p)),
+    ...await walk("icons", p => /\.(png|svg)$/.test(p) && !NOT_ON_SCREEN.test(p)),
     ...await walk("samples", p => /\.(xlsx|csv)$/.test(p)),
   ];
   return [...new Set(list)].sort();

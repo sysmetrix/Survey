@@ -1,7 +1,7 @@
 // t 검정 (Welch 독립표본, 대응표본, 단일표본)
 import { mean, variance } from "./descriptive.js";
 import { pt2, qt } from "./distributions.js";
-import { dCiIndependent, dzCiPaired } from "./effectsize.js";
+import { dzCiPaired } from "./effectsize.js";
 
 /** 분산이 0이면 t·p 를 정의할 수 없음 — 평균은 돌려주되 p=NaN 과 이 사유(untestable)를 함께 남긴다 */
 export const ZERO_VARIANCE = "검정 불가(분산 0)";
@@ -14,7 +14,7 @@ export function welchT(x, y) {
   const se2 = v1 / n1 + v2 / n2;
   const diff = m1 - m2;
   if (!(se2 > 0)) {
-    return { test: "Welch t", t: NaN, df: n1 + n2 - 2, p: NaN, untestable: ZERO_VARIANCE, n1, n2, m1, m2, sd1: 0, sd2: 0, diff, ci: [NaN, NaN], d: NaN, g: NaN, dCi: [NaN, NaN], gCi: [NaN, NaN] };
+    return { test: "Welch t", t: NaN, df: n1 + n2 - 2, p: NaN, untestable: ZERO_VARIANCE, n1, n2, m1, m2, sd1: 0, sd2: 0, diff, ci: [NaN, NaN], d: NaN, g: NaN };
   }
   const se = Math.sqrt(se2);
   const t = diff / se;
@@ -25,7 +25,7 @@ export function welchT(x, y) {
   const J = 1 - 3 / (4 * (n1 + n2) - 9); // Hedges 보정
   return {
     test: "Welch t", t, df, p: pt2(t, df), n1, n2, m1, m2, sd1: Math.sqrt(v1), sd2: Math.sqrt(v2),
-    diff, ci: [diff - tc * se, diff + tc * se], d, g: d * J, dCi: dCiIndependent(d, n1, n2), gCi: dCiIndependent(d, n1, n2).map(x => x * J),
+    diff, ci: [diff - tc * se, diff + tc * se], d, g: d * J, J,
   };
 }
 

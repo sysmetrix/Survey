@@ -112,7 +112,8 @@ function computeCross(survey, items, domainsRes, { maxGroups, minGroupN }) {
     }
     const ps = rows.map(r => r.test?.p ?? NaN);
     const adj = holm(ps), adjBH = benjaminiHochberg(ps);
-    rows.forEach((r, i) => { r.pHolm = r.test ? adj[i] : null; r.pBH = r.test ? adjBH[i] : null; });
+    const adjAlt = holm(rows.map(r => r.nonparam?.p ?? NaN));
+    rows.forEach((r, i) => { r.pHolm = r.test ? adj[i] : null; r.pBH = r.test ? adjBH[i] : null; if (r.nonparam) r.nonparam.pHolm = adjAlt[i]; });
     out.push({
       key: demo.key, label: demo.label, groups: names.map((nm, i) => ({ name: nm, n: counts[i] })),
       rows, total, significant: rows.filter(r => r.test && r.test.p < 0.05).map(r => r.key),

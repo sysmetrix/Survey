@@ -1,3 +1,4 @@
+import { MISSING_REF } from "../model/carry.js";
 import { esc, option } from "./util.js";
 import { METRICS } from "../evaluation/kpi.js";
 import { REFERENCE_EVIDENCE, validateKpiEvidence } from "../evaluation/reference-evidence.js";
@@ -38,7 +39,7 @@ export function kpiCards(kpis, results, targets, { evidenceOn = false, selectedI
   const hasEvidenceDraft = !!(k.evidenceRef || k.evidenceRationale || k.evidenceReviewed);
   const numericMetric = ["numericMean", "numericMedian", "numericSum", "numericAboveRate", "numericPrepostDiff"].includes(k.metric);
   const choices = targets.map(t => typeof t === "string" ? { value:t, label:t } : t).filter(t => numericMetric ? t.kind === "numeric" : t.kind !== "numeric");
-  if (k.targetRef && !choices.some(t => t.value === k.targetRef)) choices.unshift({ value:k.targetRef, label:`기존 연결: ${k.targetRef}` });
+  if (k.targetRef && !choices.some(t => t.value === k.targetRef)) choices.unshift({ value:k.targetRef, label:k.targetRef === MISSING_REF ? "연결이 끊긴 문항 — 다시 선택하세요" : `기존 연결: ${k.targetRef}` });
   const input = (field, label, numeric = false) => `<label class="field">${label}<input class="in" ${numeric ? 'type="number" step="any"' : ""} value="${esc(k[field] ?? "")}" data-change="kpi" data-i="${i}" data-field="${field}"></label>`;
   const actual = Number.isFinite(r?.actualValue) ? r.actualValue.toFixed(2).replace(/\.00$/, "") : "—";
   const evidenceChecks = [[!!selectedEvidence?.kinds.includes(metric.kind),"현재 측정방법에 맞는 근거"],[String(k.evidenceRationale || "").trim().length >= 10,"적용 사유 10자 이상"],[!!k.evidenceReviewed,"원문 위치·한계 확인"]];

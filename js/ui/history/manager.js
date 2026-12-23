@@ -141,6 +141,14 @@ export async function saveSnapshot(kind = "auto", { label = "", includeData = fa
   } finally { cache.saving = false; }
 }
 
+/** '같은 설문, 새 자료'에 쓸 지난 작업의 최신 설정(원자료 제외) */
+export async function projectForCarry(projectId) {
+  const latest = (await historyDb.listSnapshots(projectId)).find(s => s.data?.codebook);
+  if (!latest) throw new Error("이어받을 설정이 없습니다");
+  const p = cache.projects.find(x => x.id === projectId);
+  return { name: p?.name || latest.summary?.fileName || "지난 작업", project: toProject(latest) };
+}
+
 export const listSnapshots = id => historyDb.listSnapshots(id);
 
 /** 프로젝트의 최신 편집 상태와 보관된 원자료를 함께 복원한다. */
@@ -148,7 +156,7 @@ export async function resumeProject(projectId) {
   const snaps = await historyDb.listSnapshots(projectId);
   const latest = snaps.find(s => s.data);
   if (!latest) throw new Error("복원할 작업 버전이 없습니다");
-  if (state.codebook?.headersHash === latest.data.codebook?.headersHash && state.dataset) {
+  if (state.dataset && projectIdOf(state.codebook) === projectIdOf(latest.data.codebook)) {
     applying = true;
     try { applyEditable(latest.data); } finally { applying = false; }
     resetTracking();
@@ -200,7 +208,7 @@ const toProject = snap => ({
 export async function restoreSnapshot(id, { passphrase = "" } = {}) {
   const snap = await historyDb.getSnapshot(id);
   if (!snap?.data) throw new Error("복원할 수 없는 기록입니다");
-  const sameData = !!state.codebook && state.codebook.headersHash === snap.data.codebook?.headersHash;
+  const sameData = !!state.codebook && projectIdOf(state.codebook) === projectIdOf(snap.data.codebook);
   if (sameData) {
     if (state.codebook) await saveSnapshot("restore", { label: "복원 직전 상태" });
     applying = true;

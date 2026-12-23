@@ -15,6 +15,8 @@ import { koDate } from "../core/util.js";
 import { safeCssColor } from "./present-edit-model.js";
 import { FONT_PRESETS, FONT_SIZES, LINE_SPACINGS, DEFAULT_FONT_PRESET, DEFAULT_BASE_SIZE, DEFAULT_LINE_SPACING, cleanFontName } from "../report/hwpx/fonts.js";
 import { trackEvent } from "../telemetry/track.js";
+import { prepareCarryOver } from "../io/project.js";
+import { carrySummary, linkCarried, remapKpiRefs } from "../model/carry.js";
 
 const LS_KEY = "survey-v5-settings";
 function loadSettings() {
@@ -53,6 +55,8 @@ export const state = {
   deckOrder: null,
   excludeStraight: false,
   businessFound: null,
+  pendingCarry: null, // 새 파일을 기다리는 '지난 설정'({name, project}) — 파일이 열리기 전에는 지금 작업을 건드리지 않는다
+  carry: null,        // 이번 자료가 이어받은 지난 코드북({name, codebook, kpiRefs}) — 데이터 설정 화면의 확인 카드용
   results: null, dirty: true,
 };
 
@@ -62,15 +66,16 @@ export const emit = () => listeners.forEach(fn => fn(state));
 export const invalidate = () => { state.dirty = true; };
 
 /** 새 데이터셋 적용 (프로젝트의 코드북이 있으면 재연결) */
-export function loadDataset(dataset, project = null) {
+export function loadDataset(dataset, project = null, { carry = false } = {}) {
   state.dataset = dataset;
+  state.carry = null;
   state.dataSheetIndex = null;
   let note = null;
   if (project?.codebook) {
-    const r = applySavedCodebook(project.codebook, dataset);
+    const r = applySavedCodebook(project.codebook, dataset, { carry });
     state.codebook = r.codebook;
     note = `저장된 설정 적용: ${r.matched}/${r.total}개 열 연결`;
-    state.kpis = state.kpis.map(k => typeof k.targetRef === "string" && k.targetRef.startsWith("@item:") ? {...k, targetRef:r.keyMap[k.targetRef.slice(6)] ? `@item:${r.keyMap[k.targetRef.slice(6)]}` : "@item:missing-confirmation-required"} : k);
+    state.kpis = remapKpiRefs(state.kpis, r.keyMap);
   } else {
     // 사전·사후 짝이 없는데 '응답' 후보 시트가 여럿이면 일단 첫 시트로 시작 — 데이터 설정 화면에서 고를 수 있음
     state.codebook = buildCodebook(dataset);
@@ -88,11 +93,47 @@ export function loadDataset(dataset, project = null) {
   return note;
 }
 
+/** '같은 설문, 새 자료': 지난 설정을 이어받아 새 파일을 연다. 새 파일의 사업정보·성과지표 시트가 있으면 그쪽을 쓴다 */
+export function loadCarried(dataset, { name = "", project }) {
+  const p = prepareCarryOver(project);
+  if (!p.codebook) throw new Error("이어받을 문항 설정이 없습니다");
+  const kpiRefs = Object.fromEntries((p.kpis || []).map(k => [k.id, k.targetRef]));
+  applyProject(p);
+  state.pendingProject = null;
+  loadDataset(dataset, p, { carry: true });
+  state.codebook.batch = Date.now().toString(36);
+  state.settings.reportTitle = ""; state.settings.date = koDate();
+  const biz = readBusinessFromDataset(dataset, state.codebook);
+  if (biz.found?.business && biz.logicModel) state.logicModel = biz.logicModel;
+  if (biz.kpis?.length) state.kpis = biz.kpis;
+  state.carry = { name, codebook: p.codebook, kpiRefs };
+  invalidate();
+  return carryStatus();
+}
+export const carryStatus = () => carrySummary(state.carry, state.codebook, state.kpis);
+export function linkCarriedColumn(savedKey, freshKey) {
+  const r = linkCarried(state.carry, state.codebook, state.kpis, savedKey, freshKey);
+  if (!r) return false;
+  state.codebook = r.codebook; state.kpis = r.kpis;
+  invalidate();
+  return true;
+}
+/** 이어받은 설정을 버리고 지금 파일을 처음부터 다시 판별 */
+export function restartWithoutCarry() {
+  const batch = state.codebook?.batch;
+  state.excludeStraight = false;
+  loadDataset(state.dataset);
+  if (batch) state.codebook.batch = batch;   // 열 구성이 같은 지난 작업에 섞이지 않게 별도 작업으로 유지
+}
+
 /** 사전·사후 짝이 없을 때, 응답으로 쓸 시트를 사용자가 다시 고름(다른 열 설정은 처음부터 다시 판별) */
 export function chooseDataSheet(index) {
   if (!state.dataset || !dataSheetCandidates(state.dataset).some(c => c.index === index)) return;
   state.dataSheetIndex = index;
+  state.carry = null;
+  const batch = state.codebook?.batch;
   state.codebook = buildCodebook(state.dataset, { dataSheetIndex: index });
+  if (batch) state.codebook.batch = batch;
   const biz = readBusinessFromDataset(state.dataset, state.codebook);
   state.businessFound = biz.found;
   state.logicModel = biz.logicModel || emptyLogicModel();
@@ -120,7 +161,7 @@ function applySettingsFrom(s) {
 /** 편집 가능한 값 적용 (되돌리기·버전 복원) — 같은 설문일 때만 코드북 교체 */
 export function applyEditable(e) {
   if (!e || typeof e !== "object") return;
-  if (e.codebook && state.codebook && e.codebook.headersHash === state.codebook.headersHash) state.codebook = e.codebook;
+  if (e.codebook && state.codebook && e.codebook.headersHash === state.codebook.headersHash) { if (e.codebook.batch !== state.codebook.batch) state.carry = null; state.codebook = e.codebook; }
   state.logicModel = normalizeLogicModel(e.logicModel || {});
   state.kpis = Array.isArray(e.kpis) ? e.kpis : [];
   state.overrides = e.overrides && typeof e.overrides === "object" ? e.overrides : {};

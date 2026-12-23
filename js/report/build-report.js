@@ -1,5 +1,5 @@
 // 분석 결과 → 보고서 블록 (규칙 기반 개조식 서술)
-import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, sigPhrase, sigStar, sigP, isSig, effectNameOf, ciText, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
+import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, sigPhrase, sigStar, sigP, isSig, testsDisagree, meanOnlySig, effectNameOf, ciText, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
 import { displayCross, displayLevels, MERGE_NOTE, OMIT_NOTE } from "../narrative/small-groups.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
@@ -305,6 +305,8 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     if (nonSig.length) pb.push(B("pp.nonsig", 1, `유의한 변화가 확인되지 않은 문항(${nonSig.length}개): ${nonSig.map(i => q(i.label)).join(", ")}`));
     if (noTest.length) pb.push(B("pp.notest", 1, `응답자의 변화 폭이 모두 같아 검정할 수 없는 문항(${noTest.length}개): ${noTest.map(i => `${q(i.label)}(${signed(i.diff)}점)`).join(", ")}`));
     if (sigDown.length) pb.push(B("pp.sigdown", 1, `유의하게 감소한 문항(원인 점검 필요): ${sigDown.map(i => `${q(i.label)}(${signed(i.diff)}점)`).join(", ")}`));
+    const split = P.items.filter(testsDisagree);
+    if (split.length) pb.push(B("pp.rank", 2, `검정 방법에 따라 유의성 판단이 달라지는 문항(${split.length}개, 보정 p 기준): ${split.map(i => `${q(i.label)}(${i.primary.name} ${pText(sigP(i.primary))}, ${i.alt.name} ${pText(sigP(i.alt))})`).join(", ")}. 한쪽 결과로 단정하지 말고 변화량과 신뢰구간을 함께 볼 필요가 있음`));
     bullets(pb);
     const ppRows = [...P.domains, ...P.items];
     const hasCounts = ppRows.some(x => Number.isFinite(x.improved)); // 비매칭 자료는 개인별 변화를 알 수 없음
@@ -334,7 +336,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         `변화량 95% CI는 평균 변화의 t분포 신뢰구간${hasRankR ? "으로, Wilcoxon 검정을 쓴 행에서는 검정 결과와 다를 수 있는 참고값임" : "임"}${hasCounts ? ". 향상/유지/하락은 사전보다 점수가 오른/같은/내린 응답자 수(명)" : ""}`,
         `효과크기 ${P.unpaired ? "g = 평균 차이 ÷ 두 시점 통합 표준편차(소표본 보정" : "d = 평균 변화 ÷ 차이점수 표준편차("}${P.unpaired ? ", " : ""}0.2 작음, 0.5 중간, 0.8 큼), * p<.05, ** p<.01, *** p<.001`,
         hasRankR && "순위이연 r = (오른 순위합 - 내린 순위합) ÷ 전체 순위합으로 -1~1 사이 값(0.1 작음, 0.3 중간, 0.5 큼)이며, d나 상관계수와 크기를 직접 비교할 수 없음",
-        hasEffectCi && "효과크기 아래 [ ]는 효과크기의 95% 신뢰구간",
+        hasEffectCi && "효과크기 아래 [ ]는 비중심 t분포로 계산한 효과크기의 95% 신뢰구간",
       ].filter(Boolean),
     });
     const sc = P.items[0].scale;
@@ -445,6 +447,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   const numericCrossUse = (A.numericCross || []).filter(c => c.rows.length);
   if (crossUse.length || numericCrossUse.length) {
     push(H(1, "응답자 특성별 비교"));
+    const rankBullet = (c, prefix = "") => { const list = c.rows.filter(meanOnlySig); return B(`${prefix}cross.${c.key}.rank`, 2, `평균 비교에서는 유의하지만 순위 비교에서는 유의하지 않은 문항(보정 p 기준): ${list.map(r => `${q(r.label)}(${r.test.name} ${pText(sigP(r))}, ${r.nonparam.name} ${pText(r.nonparam.pHolm)})`).join(", ")}. 일부 큰 값이나 작은 값의 영향일 수 있어 분포를 함께 볼 필요가 있음`); };
     const omitNote = c => push({ type: "paragraph", style: "note", key: `cross.${c.key}.omit`, text: OMIT_NOTE });
     crossUse.forEach(c => {
       push(H(2, `${c.label}에 따른 비교`));
@@ -469,6 +472,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       if (sigRows.length) {
         cb2.push(B(`cross.${c.key}.sig`, 1, `집단 간 유의한 차이가 있는 문항: ${sigRows.map(r => { const st = view.ranked(r); return st.length >= 2 ? `${q(r.label)}(${st[0].group} 최고 ${f2(st[0].value)}점)` : q(r.label); }).join(", ")}`));
       } else cb2.push(B(`cross.${c.key}.nosig`, 1, `모든 문항에서 ${c.label}에 따른 유의한 차이는 확인되지 않음`));
+      if (c.rows.some(meanOnlySig)) cb2.push(rankBullet(c));
       bullets(cb2);
       if (sigRows.length) push({ type: "figure", caption: `${c.label}에 따른 차이가 있는 문항`, chart: { kind: "groupedHbar", categories: sigRows.slice(0, 6).map(r => r.label), series: view.groups.map((g, gi) => ({ name: g.name, values: sigRows.slice(0, 6).map(r => view.cells(r)[gi].value) })), opts: { max: 100, valueFmt: f2 } } });
     });
@@ -492,7 +496,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         const stat = view.ranked(r);
         return stat.length >= 2 ? `${q(r.label)}(${stat[0].group} ${f2(stat[0].value)} > ${stat.at(-1).group} ${f2(stat.at(-1).value)})` : q(r.label);
       });
-      bullets([B(`numeric.cross.${c.key}`, 1, sigRows.length ? `${c.label}에 따라 차이가 확인된 연속형 수치: ${summary.join(", ")}` : `${c.label}에 따른 연속형 수치의 통계적으로 유의한 차이는 확인되지 않음`)]);
+      bullets([B(`numeric.cross.${c.key}`, 1, sigRows.length ? `${c.label}에 따라 차이가 확인된 연속형 수치: ${summary.join(", ")}` : `${c.label}에 따른 연속형 수치의 통계적으로 유의한 차이는 확인되지 않음`), ...(c.rows.some(meanOnlySig) ? [rankBullet(c, "numeric.")] : [])]);
       if (sigRows.length) push({ type: "figure", caption: `${c.label}에 따른 연속형 수치 차이`, chart: { kind: "groupedHbar", categories: sigRows.slice(0, 6).map(r => r.label), series: view.groups.map((g, gi) => ({ name: g.name, values: sigRows.slice(0, 6).map(r => view.cells(r)[gi].value) })), opts: { valueFmt: f2 } }, notes: ["집단별 원점수 평균"] });
     });
   }

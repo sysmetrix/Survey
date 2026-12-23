@@ -1,4 +1,5 @@
 // 효과크기 해석 라벨 (Cohen 1988 관행 기준)
+import { ncpCi } from "./distributions.js";
 
 /** d, g, d_z */
 export function dLabel(d) {
@@ -36,21 +37,18 @@ export function alphaLabel(a) {
 }
 
 /**
- * 독립 2표본 Cohen's d(또는 g)의 근사 95% 신뢰구간 (Hedges & Olkin 1985 표준오차식).
- * SE_d ≈ √((n1+n2)/(n1·n2) + d²/(2(n1+n2)-4))
+ * 독립 2표본 Cohen's d 의 95% 신뢰구간 — 비중심 t 분포(합동분산 t, 자유도 n1+n2−2).
+ * 정규 근사(±1.96×표준오차)는 인원이 적거나 효과가 크면 구간이 어긋나므로 쓰지 않는다.
  */
 export function dCiIndependent(d, n1, n2) {
   if (!Number.isFinite(d) || n1 < 2 || n2 < 2) return [NaN, NaN];
-  const se = Math.sqrt((n1 + n2) / (n1 * n2) + (d * d) / (2 * (n1 + n2) - 4));
-  return [d - 1.96 * se, d + 1.96 * se];
+  const k = Math.sqrt(1 / n1 + 1 / n2);
+  return ncpCi(d / k, n1 + n2 - 2).map(x => x * k);
 }
 
-/**
- * 대응(1표본형) d_z의 근사 95% 신뢰구간 (Borenstein, Hedges, Higgins & Rothstein 2009 — 사전·사후
- * 상관을 반영하지 않는 보수적(다소 넓은) 버전). SE_dz ≈ √(1/n + d_z²/(2n))
- */
+/** 대응(1표본형) d_z 의 95% 신뢰구간 — 비중심 t 분포(자유도 n−1) */
 export function dzCiPaired(dz, n) {
   if (!Number.isFinite(dz) || n < 2) return [NaN, NaN];
-  const se = Math.sqrt(1 / n + (dz * dz) / (2 * n));
-  return [dz - 1.96 * se, dz + 1.96 * se];
+  const k = Math.sqrt(n);
+  return ncpCi(dz * k, n - 1).map(x => x / k);
 }

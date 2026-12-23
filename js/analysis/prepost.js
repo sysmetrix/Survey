@@ -3,7 +3,7 @@ import { mean, describe } from "../stats/descriptive.js";
 import { pairedT, welchT } from "../stats/ttest.js";
 import { wilcoxonSignedRank, mannWhitney } from "../stats/nonparametric.js";
 import { shapiroWilk } from "../stats/normality.js";
-import { dLabel, rLabel } from "../stats/effectsize.js";
+import { dLabel, rLabel, dCiIndependent } from "../stats/effectsize.js";
 import { rawColumn } from "../model/codebook.js";
 import { recodeColumn } from "../model/recode.js";
 import { score100 } from "./items.js";
@@ -48,8 +48,9 @@ export function pairedComparison(pre, post, scale = null, { scoreBasis = "exact"
     ? { name: "Wilcoxon 부호순위", stat: wx.V, statLabel: "V", z: wx.z, p: wx.p, effect: wx.rb, effectName: "r", effectLabel: rLabel(wx.rb) }
     : { name: "대응표본 t", stat: pt.t, statLabel: "t", df: pt.df, p: pt.p, ci: pt.ci, effect: pt.dz, effectName: "d", effectLabel: dLabel(pt.dz),
       ...(pt.dzCi.every(Number.isFinite) ? { effectCi: pt.dzCi } : {}), ...(pt.untestable ? { untestable: pt.untestable } : {}) };
+  const alt = useW ? { name: "대응표본 t", p: pt.p } : { name: "Wilcoxon 부호순위", p: wx?.p ?? NaN };
   return {
-    n, mPre: pt.mPre, mPost: pt.mPost, sdPre: pt.sdPre, sdPost: pt.sdPost, diff: pt.diff, ci: pt.ci,
+    alt, n, mPre: pt.mPre, mPost: pt.mPost, sdPre: pt.sdPre, sdPost: pt.sdPost, diff: pt.diff, ci: pt.ci,
     score100Pre: hasScale ? score100(pt.mPre, min, max, scoreBasis) : NaN, score100Post: hasScale ? score100(pt.mPost, min, max, scoreBasis) : NaN, diff100: hasScale ? pt.diff / range * 100 : NaN,
     changePct: pt.mPre ? pt.diff / pt.mPre * 100 : NaN,
     dz: pt.dz, dav: pt.dav, primary, rule: useW ? "n<30 & 차이점수 비정규(Shapiro-Wilk p<.05)" : n < 30 ? "n<30 & 정규성 기각 안 됨" : "n≥30",
@@ -68,12 +69,14 @@ export function unpairedComparison(pre, post, scale = null, { scoreBasis = "exac
   const { min, max } = scale || {};
   const hasScale = Number.isFinite(min) && Number.isFinite(max) && max > min;
   const range = hasScale ? max - min : NaN;
+  const gCi = dCiIndependent(t.d, t.n1, t.n2).map(x => x * t.J);
   return {
     unpaired: true, nPre: a.length, nPost: b.length, n: Math.min(a.length, b.length),
     mPre: t.m2, mPost: t.m1, sdPre: t.sd2, sdPost: t.sd1, diff: t.diff, ci: t.ci,
     score100Pre: hasScale ? score100(t.m2, min, max, scoreBasis) : NaN, score100Post: hasScale ? score100(t.m1, min, max, scoreBasis) : NaN, diff100: hasScale ? t.diff / range * 100 : NaN,
     changePct: t.m2 ? t.diff / t.m2 * 100 : NaN,
-    primary: { name: "Welch t (비매칭)", stat: t.t, statLabel: "t", df: t.df, p: t.p, ci: t.ci, effect: t.g, effectName: "g", effectLabel: dLabel(t.g), ...(t.untestable ? { untestable: t.untestable } : {}) },
+    primary: { name: "Welch t (비매칭)", stat: t.t, statLabel: "t", df: t.df, p: t.p, ci: t.ci, effect: t.g, effectName: "g", effectLabel: dLabel(t.g), ...(gCi.every(Number.isFinite) ? { effectCi: gCi } : {}), ...(t.untestable ? { untestable: t.untestable } : {}) },
+    alt: { name: "Mann-Whitney", p: mw?.p ?? NaN },
     mannWhitney: mw && { W: mw.W, p: mw.p, effect: mw.rb, effectName: "r" },
   };
 }
@@ -179,8 +182,11 @@ function attritionCheck(survey, pairs, fullValues, colOf) {
   return { nMatched: t.n1, nPreOnly: t.n2, meanMatched: t.m1, meanPreOnly: t.m2, diff: t.diff, p: t.p, effect: t.g, effectName: "g", ...(t.untestable ? { untestable: t.untestable } : {}) };
 }
 
-/** 한 묶음 검정 결과의 primary 에 Holm 보정 p(pAdj)를 붙인다. 검정할 수 없는 항목(p=NaN)은 비교 개수에서 빼고 NaN 으로 둔다 */
+/** 한 묶음 검정 결과의 primary 에 Holm 보정 p(pAdj)를 붙인다. 검정할 수 없는 항목(p=NaN)은 비교 개수에서 빼고 NaN 으로 둔다.
+ *  쓰지 않은 쪽 검정(alt)도 같은 방법으로 보정해 두 방법의 결론이 다른지 같은 기준으로 견준다 */
 function adjustFamily(list) {
+  const alt = holm(list.map(x => x.alt?.p ?? NaN));
+  list.forEach((x, i) => { if (x.alt) x.alt.pAdj = alt[i]; });
   const adj = holm(list.map(x => x.primary.p));
   list.forEach((x, i) => { x.primary.pAdj = adj[i]; });
 }

@@ -83,6 +83,11 @@ export function sigP(x) {
 /** Holm 보정 기준 유의 여부 */
 export const isSig = (x, alpha = 0.05) => { const p = sigP(x); return Number.isFinite(p) && p < alpha; };
 
+/** 평균 검정과 순위 검정의 유의성 판단이 엇갈리는지(둘 다 보정 p 기준). x 는 사전·사후 결과({primary, alt}) */
+export const testsDisagree = x => Number.isFinite(sigP(x?.primary)) && Number.isFinite(sigP(x?.alt)) && isSig(x.primary) !== isSig(x.alt);
+/** 집단 비교: 평균 검정은 유의한데 순위 검정은 유의하지 않은 경우만(반대 방향은 본문이 '차이 있음'이라고 말하지 않으므로 알리지 않음) */
+export const meanOnlySig = r => !!r?.test && isSig(r) && Number.isFinite(r.nonparam?.pHolm) && r.nonparam.pHolm >= 0.05;
+
 /** 판정 라벨 */
 export function judgeWord(rate, t = DEFAULT_THRESHOLDS) {
   if (!Number.isFinite(rate)) return "측정 불가";

@@ -1,13 +1,13 @@
 // ① 불러오기 화면 — 분할 무대(왼쪽 키네틱 헤드라인·진행 순서 / 오른쪽 끌어놓기 영역) + 샘플 6타일 + 최근 작업 한 줄
-import { state, loadDataset, applyProject, compute } from "../store.js";
+import { state, loadDataset, loadCarried, applyProject, compute } from "../store.js";
 import { parseFile, isWorkbookExt } from "../../io/parse.js";
 import { makeTemplate } from "../../io/template-xlsx.js";
 import { loadXlsx } from "../xlsx-loader.js";
 import { parseProject } from "../../io/project.js";
 import { toast, busy, download, readFileBytes, readFileText, nextFrame, esc } from "../util.js";
-import { go } from "../router.js";
+import { go, refresh } from "../router.js";
 import { icon } from "../icons.js";
-import { cache as historyCache, relTime, resumeProject } from "../history/manager.js";
+import { cache as historyCache, relTime, resumeProject, projectForCarry } from "../history/manager.js";
 import { glyphMarkup } from "../sample-glyphs.js";
 import { startLoadMotion, ENTRANCE_MS } from "../load-motion.js";
 import { trackEvent } from "../../telemetry/track.js";
@@ -52,6 +52,23 @@ function recentRow(list) {
     </div>`;
 }
 
+/** '같은 설문, 새 자료' — 지난 작업을 고르는 창(브라우저 기본 팝오버: 바깥 누르기·Esc 로 닫힘, 초점 되돌리기 포함) */
+function carryPopover(list) {
+  return `<div id="ld-carry" class="ld-carry" popover role="dialog" aria-labelledby="ld-carry-title">
+    <h2 id="ld-carry-title" class="flush">어떤 설문의 설정을 이어받을까요?</h2>
+    <p class="small muted">문항 설정·성과지표와 목표값·서식을 이어받습니다. 고친 문장과 직접 입력한 실적은 비우며, 지난 작업은 그대로 남습니다.</p>
+    <div class="ld-carry-list">${list.map(p => `<button class="proj" data-act="carry-pick" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span class="small muted">${esc(p.summary?.fileName || "")}</span><span class="small muted">${relTime(p.updatedAt)}</span></button>`).join("")}</div>
+    <div class="row between gap wrap"><button class="btn sm ghost" data-act="goto" data-to="history">전체 작업에서 찾기</button><button class="btn sm" popovertarget="ld-carry" popovertargetaction="hide">닫기</button></div>
+  </div>`;
+}
+
+/** 새 파일을 기다리는 동안의 안내 */
+function pendingHint() {
+  if (state.pendingCarry) return `<p class="hint ok ld-hint">${icon("check", 15)} ‘${esc(state.pendingCarry.name)}’ 설정을 이어받을 준비가 됐습니다. <b>새 응답 파일</b>을 올려 주세요. <button class="btn sm ghost" data-act="carry-cancel">취소</button></p>`;
+  if (state.pendingProject && !state.dataset) return `<p class="hint ok ld-hint">저장된 설정을 준비했습니다. 같은 설문 데이터 파일을 올리면 설정이 적용됩니다.${state.pendingProject.codebook ? ` 응답이 바뀐 새 자료라면 <button class="btn sm" data-act="carry-pending">새 자료로 시작</button>을 먼저 누르세요(고친 문장·입력한 실적은 비웁니다).` : ""}</p>`;
+  return "";
+}
+
 // 샘플 트레이: 기본은 접힘. 다시 그려도(작업 내역 갱신·테마 변경) 펼침 상태를 잃지 않도록 모듈 변수로 둔다.
 let samplesOpen = false;
 let samplesSeen = false;   // 이번 방문에서 한 번이라도 펼쳤으면 첫 방문 유도(맥동)를 멈춘다
@@ -83,7 +100,7 @@ function setSamples(open) {
 }
 
 export function render() {
-  const recent = historyCache.projects.slice(0, 2);
+  const recent = historyCache.projects.slice(0, 2), carryList = historyCache.projects.slice(0, 5);
   return `<div class="ld-stage">
     <div class="ld-bg" aria-hidden="true"></div>
 
@@ -122,6 +139,7 @@ export function render() {
       <div class="ld-side-row">
         <div class="ld-open">
           <label class="btn" data-tip="${esc("지난번 '프로젝트 파일 저장'으로 내려받은 설정 파일(.json)을 열면 문항 설정·성과지표·문장 수정이 이어집니다. 처음 쓰신다면 몰라도 됩니다 — 아래에서 설문 데이터부터 올리세요.")}">${icon("folder", 17)}프로젝트 파일 열기<input type="file" class="sr-only" accept=".json" data-change="pick-project"></label>
+          ${carryList.length ? `<button class="btn ld-carry-btn" popovertarget="ld-carry" data-tip="지난번과 같은 설문을 새로 받았다면, 문항 설정과 성과지표를 다시 입력하지 않고 이어받을 수 있습니다.">${icon("copy", 17)}같은 설문, 새 자료</button>${carryPopover(carryList)}` : ""}
           ${state.dataset ? `<button class="btn primary" data-act="goto" data-to="setup">현재 데이터 계속 (${esc(state.dataset.fileName)}) ${icon("right", 16)}</button>` : ""}
         </div>
         <div class="ld-tpl"><b>입력 템플릿</b>
@@ -129,7 +147,7 @@ export function render() {
           <button class="btn sm" data-act="template" data-kind="prepost">${icon("download", 15)}사전·사후 조사 템플릿</button>
         </div>
       </div>
-      ${state.pendingProject && !state.dataset ? `<p class="hint ok ld-hint">저장된 설정을 준비했습니다. 같은 설문 데이터 파일을 올리면 설정이 적용됩니다.</p>` : ""}
+      ${pendingHint()}
       <p class="ld-tpl-note small muted" data-tip="${esc("처음이라면 템플릿에 맞춰 입력하세요. 사업정보·성과지표 시트를 채우면 보고서에 논리모형과 달성표가 자동으로 들어갑니다(선택).")}">처음이라면 템플릿에 맞춰 입력하세요. 사업정보·성과지표 시트를 채우면 보고서에 논리모형과 달성표가 자동으로 들어갑니다(선택).</p>
     </section>
 
@@ -215,11 +233,14 @@ async function openBytes(bytes, fileName) {
     const XLSX = isWorkbookExt(fileName) ? await loadXlsx() : undefined;
     const ds = parseFile(bytes, fileName, { XLSX, Papa: window.Papa });
     if (!ds.sheets.length || !ds.sheets.some(s => s.rows.length)) throw new Error("응답 데이터가 없습니다");
-    const note = loadDataset(ds, state.pendingProject || null);
-    state.pendingProject = null;
+    const carry = state.pendingCarry, project = carry ? null : state.pendingProject || null;
+    let note;
+    if (carry) { const c = loadCarried(ds, carry); note = `지난 문항 ${c.total}개 중 ${c.kept}개 이어짐`; }
+    else note = loadDataset(ds, project);
+    state.pendingProject = null; state.pendingCarry = null;
     const cb = state.codebook;
     trackEvent("load", "file_load");
-    toast(`${fileName}: 응답 시트 ${cb.responseSheets.length}개, 열 ${cb.columns.length}개 인식${note ? ` · ${note}` : ""}${state.businessFound?.business || state.businessFound?.kpi ? " · 사업정보/성과지표 시트 반영" : ""}`, "ok", 3000);
+    toast(`${fileName}: 응답 시트 ${cb.responseSheets.length}개, 열 ${cb.columns.length}개 인식${note ? ` · ${note}` : ""}${!project && (state.businessFound?.business || state.businessFound?.kpi) ? " · 사업정보/성과지표 시트 반영" : ""}`, "ok", 3000);
     document.dispatchEvent(new CustomEvent("survey:loaded", { detail: { fileName } }));
     // 무거운 동기 분석 계산을 진행 표시가 덮은 채로 미리 끝내 둔다 (계산 오류는 분석 화면에서 다시 드러나므로 여기서는 기록만)
     busy(true, "분석 계산 중…");
@@ -241,6 +262,7 @@ export const actions = {
     try {
       if (tooBig(f)) return;
       const p = parseProject(await readFileText(f));
+      state.pendingCarry = null;
       const note = applyProject(p);
       toast(p.dataset ? `프로젝트와 원자료를 불러왔습니다${note ? ` · ${note}` : ""}` : "프로젝트 설정을 불러왔습니다. 설문 데이터 파일을 올려 주세요.", "ok", 5000);
       if (p.dataset) { document.dispatchEvent(new CustomEvent("survey:loaded", { detail: { fileName: f.name } })); go("setup"); }
@@ -248,13 +270,22 @@ export const actions = {
     } catch (e) { toast(`프로젝트 파일 오류: ${e.message}`, "bad"); }
     finally { el.value = ""; }
   },
+  "carry-pick": async el => {
+    try { state.pendingCarry = await projectForCarry(el.dataset.id); state.pendingProject = null; }
+    catch (e) { toast(e.message, "bad"); return; }
+    document.getElementById("ld-carry")?.hidePopover?.();
+    refresh();
+    document.getElementById("fileInput")?.click();   // 막는 브라우저에서도 안내 문구와 끌어놓기 영역이 남아 있다
+  },
+  "carry-pending": () => { state.pendingCarry = { name: state.pendingProject?.dataFingerprint?.fileName || "프로젝트 파일", project: state.pendingProject }; state.pendingProject = null; refresh(); },
+  "carry-cancel": () => { state.pendingCarry = null; refresh(); },
   "samples-toggle": () => setSamples(!samplesOpen),
   sample: async el => {
     busy(true, "샘플을 불러오는 중…");
     try {
       const res = await fetch(`samples/${encodeURIComponent(el.dataset.file)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      state.pendingProject = null;
+      state.pendingProject = null; state.pendingCarry = null;
       trackEvent("load", "sample_load", { file: el.dataset.file });
       await openBytes(new Uint8Array(await res.arrayBuffer()), el.dataset.file);
     } catch (e) { busy(false); toast(`샘플을 불러오지 못했습니다(${e.message}). 웹 주소(https://…)로 접속했는지 확인하세요.`, "bad", 6000); }
@@ -275,6 +306,7 @@ export const actions = {
 };
 
 async function openStoredProject(id, target) {
+  state.pendingCarry = null;
   busy(true, target === "present" ? "발표 자료 준비 중…" : "원자료 복원 중…");
   try {
     const r = await resumeProject(id);

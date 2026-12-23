@@ -323,6 +323,17 @@ body.view-load #main { position: relative; max-width: none; padding: 0; display:
 .ld-tpl b { font-size: 13px; color: var(--text-2); margin-right: 2px; }
 .ld-tpl-note { margin: -2px 0 0; line-height: 1.5; }
 .ld-hint { margin: 0; }
+/* 같은 설문, 새 자료: 브라우저 기본 팝오버(화면 가운데). 지원하지 않는 브라우저에서는 단추째 숨긴다(작업 내역 화면의 '새 자료로 시작'은 그대로 쓸 수 있음) */
+.ld-carry { width: min(520px, calc(100vw - 32px)); max-height: min(76vh, 620px); margin: auto; padding: 20px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgb(0 0 0 / .28); }
+.ld-carry::backdrop { background: rgb(15 23 42 / .42); }
+.ld-carry-list { display: grid; gap: 8px; margin: 14px 0; }
+.ld-carry-list .proj { min-width: 0; overflow-wrap: anywhere; }
+@supports not selector(:popover-open) { .ld-carry, .ld-carry-btn { display: none; } }
+.carry-counts { margin: 12px 0; }
+.carry-missing { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
+.carry-missing li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.carry-missing li > span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.carry-missing select { flex: 0 1 280px; min-width: 0; max-width: 100%; }
 
 /* ── 샘플 6타일 — 평소에는 한 줄 바로 접어 두고, 누르면 펼친다(첫 화면이 업로드에 집중되도록). 타일마다 그 샘플의 척도로 그린 미니 그래프 ──
    좁은 화면·낮은 화면: 바 아래로 인라인 펼침(grid 0fr→1fr) · 넓은 한 화면 무대: 바 위로 떠올라 화면을 덮음(레이아웃을 밀지 않음) */
