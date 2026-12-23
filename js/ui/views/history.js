@@ -106,7 +106,7 @@ export function render() {
       <input class="in" id="versionPass" type="password" autocomplete="new-password" minlength="${MIN_PASSPHRASE}" placeholder="비밀번호 ${MIN_PASSPHRASE}자 이상" hidden>
       <button class="btn primary" data-act="hist-save">${icon("check", 16)}버전 저장</button>
     </div>
-    <p class="small muted">${cache.lastSavedAt ? `마지막 저장 ${relTime(cache.lastSavedAt)}` : prefs.autosave ? "자동 저장이 켜져 있습니다" : "자동 저장이 꺼져 있습니다"}</p>
+    <p class="small ${cache.saveError ? "" : "muted"}">${cache.saveError ? "⚠ 최근 변경을 이 기기에 저장하지 못했습니다. 보고서 화면에서 프로젝트 파일을 저장하세요. " : ""}${cache.lastSavedAt ? `마지막 저장 ${relTime(cache.lastSavedAt)}` : prefs.autosave ? "자동 저장이 켜져 있습니다" : "자동 저장이 꺼져 있습니다"}</p>
   </section>` : ""}
   <div class="history-layout">
     <aside class="card">

@@ -232,7 +232,9 @@ export function render() {
   const unmappedWarn = unmappedCols.length ? `<li>${levelBadge("error")} 점수로 바뀌지 않은 응답이 있는 문항 ${unmappedCols.length}개: ${unmappedCols.slice(0, 4).map(u => `${esc(u.c.label)}(${u.n}건)`).join(", ")}${unmappedCols.length > 4 ? " 등" : ""} — 아래 표의 <b>보기 점수</b>에서 문구별 점수를 지정하세요(지정 전에는 무응답으로 처리).</li>` : "";
   const missCands = cb.columns.map(c => ({ c, codes: pendingMissing(c) })).filter(x => x.codes.length);
   const missingWarn = missCands.length ? `<li>${levelBadge("warn")} 결측 코드 후보가 있는 문항 ${missCands.length}개: ${missCands.slice(0, 4).map(x => `${esc(x.c.label)}(${x.codes.map(esc).join(", ")})`).join(", ")}${missCands.length > 4 ? " 등" : ""} — 열 설정의 <b>결측 코드</b>에 지정하세요(지정 전에는 점수로 바뀌지 않은 응답으로 보고 무응답 처리). <button class="btn sm" data-act="missing-apply-suggest">결측 코드로 지정</button></li>` : "";
-  const needsReview = c => (c.detected?.confidence ?? 1) < .7 || c.labelAmbiguous || c.pii || pendingMissing(c).length > 0 || (["likert", "nps"].includes(c.role) && unmappedValues(c, rawColumn(state.dataset, c)).length > 0);
+  const reviewCache = new Map(); // 한 번 그릴 때 문항마다 열 전체를 여러 번 훑지 않도록
+  const needsReview = c => { if (!reviewCache.has(c.key)) reviewCache.set(c.key, checkReview(c)); return reviewCache.get(c.key); };
+  const checkReview = c => (c.detected?.confidence ?? 1) < .7 || c.labelAmbiguous || c.pii || pendingMissing(c).length > 0 || (["likert", "nps"].includes(c.role) && unmappedValues(c, rawColumn(state.dataset, c)).length > 0);
   const filters = [["all", "전체"], ["review", "확인 필요"], ["scale", "척도·NPS"], ["profile", "응답자 특성"], ["other", "기타"]];
   const matchesColumn = c => columnFilter === "all"
     || (columnFilter === "review" && needsReview(c))

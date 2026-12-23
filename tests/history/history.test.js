@@ -88,3 +88,12 @@ test("원자료 암호화: AES-GCM 왕복·비밀번호 오류·변조 감지·�
   await assert.rejects(decryptJson(tampered, "correct horse 1"));
   await assert.rejects(encryptJson(data, "short"), /8자/);
 });
+
+test("같은 파일을 다시 열면 이전 원자료 사본만 덜어내고, 내용이 다르거나 고정·직접 저장한 기록은 그대로 둔다", async () => {
+  const { duplicateData } = await import("../../js/history/snapshot.js");
+  const s = (id, patch) => ({ id, kind: "load", dataHash: "A", dataEnc: {}, ...patch });
+  const fresh = s("new");
+  const list = [fresh, s("same"), s("other", { dataHash: "B" }), s("pinned", { pinned: true }), s("manual", { kind: "manual" }), s("old", { dataHash: undefined })];
+  assert.deepEqual(duplicateData(list, fresh).map(x => x.id), ["same"]);
+  assert.deepEqual(duplicateData(list, { id: "x", kind: "auto" }), []);
+});

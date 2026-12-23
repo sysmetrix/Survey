@@ -43,7 +43,7 @@ export function compareGroups(groupVals, groupNames, { minN = 2, smallN = DEFAUL
     nonparam: kw && { name: "Kruskal-Wallis", stat: kw.H, df: kw.df, p: kw.p },
   };
   if (main.p < 0.05) {
-    const gh = gamesHowell(gs, names);
+    const gh = gamesHowell(gs, names, { ci: false });
     res.posthocExcluded = gh.excluded;
     res.posthoc = gh.filter(x => x.p < 0.05);
   }

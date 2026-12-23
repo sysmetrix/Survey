@@ -2,7 +2,7 @@
 // 버전 비교·복원(복원 직전 상태 자동 보관), 원자료 암호화 보관(선택), 백업 내보내기/가져오기, 탭 간 동기화, v4 기록 정리
 import { historyDb, idbAvailable } from "./db.js";
 import { state, compute, applyEditable, applyProject } from "../store.js";
-import { captureEditable, stableStringify, contentHash, projectIdOf, summarize, planRetention, diffEditable } from "../../history/snapshot.js";
+import { duplicateData, captureEditable, stableStringify, contentHash, projectIdOf, summarize, planRetention, diffEditable } from "../../history/snapshot.js";
 import { createUndoStack } from "../../history/undo.js";
 import { encryptJson, decryptJson, encryptLocalJson, decryptLocalJson } from "../../history/crypto.js";
 import { APP_VERSION_HISTORY } from "./version.js";
@@ -18,7 +18,7 @@ export function savePrefs(patch) {
   try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* 무시 */ }
 }
 
-export const cache = { available: idbAvailable(), ready: false, projects: [], storage: null, persisted: null, error: null, saving: false, lastSavedAt: 0 };
+export const cache = { available: idbAvailable(), ready: false, projects: [], storage: null, persisted: null, error: null, saveError: false, saving: false, lastSavedAt: 0 };
 const undo = createUndoStack({ limit: 80 });
 let timer = 0, lastSavedHash = null, lastAuto = { id: null, at: 0, project: null }, applying = false, channel = null;
 let notify = () => {};
@@ -50,6 +50,14 @@ const broadcast = () => channel?.postMessage({ type: "changed", at: Date.now() }
 
 // ───────────── 되돌리기 / 다시 실행 ─────────────
 const serialize = () => stableStringify(captureEditable(state));
+/** 저장 실패를 조용히 넘기지 않는다: 처음 실패했을 때 한 번 알리고, 다시 저장될 때까지 작업 내역에 표시 */
+export function reportSaveFailure(err) {
+  console.warn("작업 내역 저장 실패:", err);
+  const first = !cache.saveError;
+  cache.saveError = true;
+  if (first && typeof document !== "undefined") document.dispatchEvent(new CustomEvent("survey:save-failed"));
+  notify();
+}
 /** 사용자 조작 뒤 호출: 바뀐 내용이 있으면 되돌리기 목록에 쌓고 자동 저장 예약 */
 export function trackChange() {
   if (!state.codebook || applying) return false;
@@ -72,11 +80,12 @@ export function redoChange() { const s = undo.redo(); if (s === null) return fal
 export function scheduleAutosave() {
   if (!prefs.autosave || !cache.available || !state.codebook) return;
   clearTimeout(timer);
-  timer = setTimeout(() => { saveSnapshot("auto").catch(e => console.warn("자동 저장 실패:", e)); }, 2500);
+  timer = setTimeout(() => { saveSnapshot("auto").catch(reportSaveFailure); }, 2500);
 }
 export const hasPendingSave = () => !!timer && cache.saving;
 
 const withLock = fn => (navigator.locks?.request ? navigator.locks.request("survey-v5-history", fn) : fn());
+const datasetHash = async d => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(d.sheets))))].map(b => b.toString(16).padStart(2, "0")).join("");
 const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 /**
@@ -91,6 +100,7 @@ export async function saveSnapshot(kind = "auto", { label = "", includeData = fa
   const pid = projectIdOf(state.codebook);
   if (!pid || (kind === "auto" && hash === lastSavedHash)) return null;
   const dataEnc = includeData && state.dataset ? (localData ? await encryptLocalJson(state.dataset) : await encryptJson(state.dataset, passphrase)) : null;
+  const dataHash = dataEnc && localData ? await datasetHash(state.dataset) : null;
   const summary = summarize(state, compute());
   cache.saving = true;
   try {
@@ -106,13 +116,15 @@ export async function saveSnapshot(kind = "auto", { label = "", includeData = fa
       const snap = {
         id: coalesce ? lastAuto.id : newId(), projectId: pid, kind, label: String(label || "").slice(0, 80),
         createdAt: now, hash, summary, data: editable, pinned: false, appVersion: APP_VERSION_HISTORY,
-        ...(dataEnc ? { dataEnc, hasData: true } : {}),
+        ...(dataEnc ? { dataEnc, hasData: true } : {}), ...(dataHash ? { dataHash } : {}),
       };
       await historyDb.putSnapshotAndProject(snap, project);
       if (kind === "auto") lastAuto = { id: lastAuto.project === pid && coalesce ? lastAuto.id : snap.id, at: coalesce ? lastAuto.at : now, project: pid };
       else lastAuto = { id: null, at: 0, project: pid };
       lastSavedHash = hash;
       const snaps = await historyDb.listSnapshots(pid);
+      // 내용이 똑같은 파일을 다시 열었으면 원자료는 최신 기록에만 둔다(버전 기록 자체와 고정한 버전은 그대로)
+      for (const s of duplicateData(snaps, snap)) { delete s.dataEnc; s.hasData = false; await historyDb.putSnapshot(s); }
       const remove = planRetention(snaps, prefs);
       if (remove.length) await historyDb.deleteSnapshots(remove);
       const removed = new Set(remove);
@@ -120,7 +132,7 @@ export async function saveSnapshot(kind = "auto", { label = "", includeData = fa
       project.snapshotCount = remaining.length;
       project.hasData = remaining.some(s => s.hasData && s.dataEnc);
       await historyDb.putProject(project);
-      cache.lastSavedAt = now;
+      cache.lastSavedAt = now; cache.saveError = false;
       await refreshCache();
       broadcast();
       notify();
@@ -197,8 +209,10 @@ export async function restoreSnapshot(id, { passphrase = "" } = {}) {
     await saveSnapshot("auto");
     return { mode: "applied" };
   }
-  if (snap.hasData) {
-    const dataset = snap.dataEnc?.v === 2 ? await decryptLocalJson(snap.dataEnc) : await decryptJson(snap.dataEnc, passphrase);
+  // 같은 원자료를 최신 기록 한 곳에만 두므로, 없으면 내용이 같은 다른 기록에서 가져온다
+  const box = snap.dataEnc || (snap.dataHash && (await historyDb.listSnapshots(snap.projectId)).find(s => s.dataHash === snap.dataHash && s.dataEnc)?.dataEnc);
+  if (box) {
+    const dataset = box.v === 2 ? await decryptLocalJson(box) : await decryptJson(box, passphrase);
     applyProject({ ...toProject(snap), dataset });
     applying = true;
     try { applyEditable(snap.data); } finally { applying = false; }

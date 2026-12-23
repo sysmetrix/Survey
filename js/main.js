@@ -14,7 +14,7 @@ import { installStickyThead } from "./ui/sticky-thead.js";
 import { createPressGuard } from "./ui/press-guard.js";
 import { shouldRestoreViewport, captureScrollState, restoreViewport } from "./ui/scroll-preservation.js";
 import { parseDeckKey } from "./present/edit/keys.js";
-import { initHistory, trackChange, resetTracking, saveSnapshot, undoChange, redoChange, canUndo, canRedo, resumeProject, cache as historyCache } from "./ui/history/manager.js";
+import { initHistory, trackChange, resetTracking, saveSnapshot, reportSaveFailure, undoChange, redoChange, canUndo, canRedo, resumeProject, cache as historyCache } from "./ui/history/manager.js";
 import * as load from "./ui/views/load.js";
 import { RELEASE_TAP_COUNT, hasReleaseAccess, grantReleaseAccess } from "./admin/access.js";
 import { startGuide, syncGuide, offerFirstRun } from "./ui/tutorial.js";
@@ -377,14 +377,16 @@ document.addEventListener("keydown", e => {
 window.addEventListener("beforeunload", e => { if (!isUpdateReloading() && state.dataset && (Object.keys(state.overrides).length || state.kpis.length || canUndo())) { e.preventDefault(); e.returnValue = ""; } });
 
 // 작업 내역 연동
+// 불러오기 성공 알림이 사라진 뒤에 보이도록 조금 늦춰 띄운다(오류 알림은 닫을 때까지 남음)
+document.addEventListener("survey:save-failed", () => setTimeout(() => toast("이 기기에 자동 저장하지 못했습니다. 창을 닫기 전에 보고서 화면에서 프로젝트 파일을 저장하세요.", "bad"), 3400));
 document.addEventListener("survey:loaded", () => {
   visited.clear(); visited.add("load"); if (currentId) visited.add(currentId);
   resetTracking();
-  saveSnapshot("load", { includeData: true, localData: true }).catch(err => console.warn("원자료 로컬 저장 실패:", err));
+  saveSnapshot("load", { includeData: true, localData: true }).catch(reportSaveFailure);
   renderChrome(currentId);
 });
 document.addEventListener("survey:exported", e => {
-  saveSnapshot("export", { label: e.detail?.title ? `내보냄: ${e.detail.title}` : "" }).catch(err => console.warn("내역 저장 실패:", err));
+  saveSnapshot("export", { label: e.detail?.title ? `내보냄: ${e.detail.title}` : "" }).catch(reportSaveFailure);
   const kind = e.detail?.kind;
   if (kind === "hwpx") trackEvent("report", "export_hwpx");
   else if (kind === "present-pptx") trackEvent("present", "export_pptx");

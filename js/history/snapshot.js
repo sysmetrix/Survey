@@ -165,4 +165,7 @@ export function planRetention(snaps, { maxAuto = 30, maxAgeDays = 90, now = Date
   return [...remove];
 }
 
+/** 새로 저장한 기록과 원자료가 똑같아 원자료 사본을 덜어낼 수 있는 이전 기록(파일 불러옴·고정 안 함만) */
+export const duplicateData = (snaps, fresh) => (fresh.dataHash && fresh.dataEnc ? snaps.filter(s => s.id !== fresh.id && s.kind === "load" && !s.pinned && s.dataEnc && s.dataHash === fresh.dataHash) : []);
+
 export const KIND_LABEL = { auto: "자동 저장", manual: "직접 저장", load: "파일 불러옴", export: "한글 파일 내보냄", restore: "복원 직전", v4: "이전 버전(v4) 기록" };
