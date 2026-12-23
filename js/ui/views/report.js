@@ -125,6 +125,20 @@ function formatPanel() {
       <p class="small muted format-help">선택 즉시 오른쪽 미리보기에 반영됩니다. 글꼴 확인 시 브라우저가 로컬 글꼴 접근 권한을 물을 수 있습니다.</p>`;
 }
 
+/** 보고서에 실제로 실리는 응답자 원문(주관식 인용) 항목 — 숨긴 문장·뺀 장은 blocks 에 이미 없음 */
+const QUOTE_KEY = /^text\..+\.q[pi]\d+$/;
+export const quoteItems = blocks => blocks.filter(b => b.type === "bullets").flatMap(b => b.items).filter(it => QUOTE_KEY.test(it.key || ""));
+
+/** 내보내기 전 확인: 자동 가림이 놓칠 수 있는 이름·학교·별명은 사람이 봐야 하므로 인용문을 한곳에 모아 보여 준다 */
+function quoteReview(blocks) {
+  const quotes = quoteItems(blocks);
+  if (!quotes.length) return "";
+  return `<h3 class="side-sep">내보내기 전 확인</h3>
+      <p class="small muted">응답자가 쓴 글 ${quotes.length}건이 그대로 실립니다. 이름·학교·별명처럼 누군지 알 수 있는 말이 있으면 눌러서 고치거나 빼세요. 발표 자료의 인용문은 발표 화면에서 따로 확인하세요.</p>
+      <div class="edited-list">${quotes.map(q => { const plain = stripInlineMarks(q.text); return `<button type="button" class="edited-item" data-act="jump-edit" data-key="${esc(q.key)}">${esc(plain.length > 44 ? plain.slice(0, 44) + "…" : plain)}${icon("right", 14)}</button>`; }).join("")}</div>
+      <button class="btn sm sub" data-act="hide-quotes">인용문 모두 빼기</button>`;
+}
+
 export function render() {
   const r = compute();
   const blocks = reportBlocks();
@@ -194,6 +208,8 @@ export function render() {
       <h3>포함할 장</h3>
       <div class="chapter-list">${allChapters.map(c => `<label class="check"><input type="checkbox" ${state.hiddenChapters.includes(c.key) ? "" : "checked"} data-change="chapter" data-key="${esc(c.key)}"> ${esc(c.display || c.title)}</label>`).join("")}</div>
 
+      ${quoteReview(blocks)}
+
       <h3 class="side-sep">문장 편집</h3>
       ${!nEdited && !nHidden ? `<p class="small muted">아직 고친 문장이 없습니다. 미리보기의 문장을 눌러 바로 고쳐 보세요.</p>` : `
         ${nEdited ? `<div class="edited-list">${editedList.map(([key, text]) => { const plain = stripInlineMarks(text); return `<button type="button" class="edited-item" data-act="jump-edit" data-key="${esc(key)}">${esc(plain.length > 44 ? plain.slice(0, 44) + "…" : plain)}${icon("right", 14)}</button>`; }).join("")}</div>
@@ -227,6 +243,11 @@ async function figureImages(blocks) {
 }
 
 export const actions = {
+  "hide-quotes": () => {
+    const keys = quoteItems(reportBlocks()).map(it => it.key);
+    state.hidden = [...new Set([...state.hidden, ...keys])];
+    toast(`인용문 ${keys.length}건을 뺐습니다. Ctrl+Z로 되돌릴 수 있습니다.`, "ok", 5000); refresh();
+  },
   setting: el => {
     const f = el.dataset.field;
     state.settings[f] = f === "date" ? withWeekday(el.value) : el.value.trim();

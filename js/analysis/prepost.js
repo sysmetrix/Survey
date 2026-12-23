@@ -46,7 +46,8 @@ export function pairedComparison(pre, post, scale = null, { scoreBasis = "exact"
   const gains = hasScale ? pairsArr.filter(([a]) => max - a > 0).map(([a, b]) => (b - a) / (max - a)) : [];
   const primary = useW
     ? { name: "Wilcoxon 부호순위", stat: wx.V, statLabel: "V", z: wx.z, p: wx.p, effect: wx.rb, effectName: "r", effectLabel: rLabel(wx.rb) }
-    : { name: "대응표본 t", stat: pt.t, statLabel: "t", df: pt.df, p: pt.p, ci: pt.ci, effect: pt.dz, effectName: "d", effectLabel: dLabel(pt.dz) };
+    : { name: "대응표본 t", stat: pt.t, statLabel: "t", df: pt.df, p: pt.p, ci: pt.ci, effect: pt.dz, effectName: "d", effectLabel: dLabel(pt.dz),
+      ...(pt.dzCi.every(Number.isFinite) ? { effectCi: pt.dzCi } : {}), ...(pt.untestable ? { untestable: pt.untestable } : {}) };
   return {
     n, mPre: pt.mPre, mPost: pt.mPost, sdPre: pt.sdPre, sdPost: pt.sdPost, diff: pt.diff, ci: pt.ci,
     score100Pre: hasScale ? score100(pt.mPre, min, max, scoreBasis) : NaN, score100Post: hasScale ? score100(pt.mPost, min, max, scoreBasis) : NaN, diff100: hasScale ? pt.diff / range * 100 : NaN,
@@ -72,7 +73,7 @@ export function unpairedComparison(pre, post, scale = null, { scoreBasis = "exac
     mPre: t.m2, mPost: t.m1, sdPre: t.sd2, sdPost: t.sd1, diff: t.diff, ci: t.ci,
     score100Pre: hasScale ? score100(t.m2, min, max, scoreBasis) : NaN, score100Post: hasScale ? score100(t.m1, min, max, scoreBasis) : NaN, diff100: hasScale ? t.diff / range * 100 : NaN,
     changePct: t.m2 ? t.diff / t.m2 * 100 : NaN,
-    primary: { name: "Welch t (비매칭)", stat: t.t, statLabel: "t", df: t.df, p: t.p, ci: t.ci, effect: t.g, effectName: "g", effectLabel: dLabel(t.g) },
+    primary: { name: "Welch t (비매칭)", stat: t.t, statLabel: "t", df: t.df, p: t.p, ci: t.ci, effect: t.g, effectName: "g", effectLabel: dLabel(t.g), ...(t.untestable ? { untestable: t.untestable } : {}) },
     mannWhitney: mw && { W: mw.W, p: mw.p, effect: mw.rb, effectName: "r" },
   };
 }
@@ -87,7 +88,7 @@ export function prepostAnalysis(survey, { scoreBasis = "exact" } = {}) {
   const invalidKeys = new Set(qualityIssues.flatMap(w => w.keys));
   survey = { ...survey, pairs: survey.pairs.filter(p => !invalidKeys.has(p.pre) && !invalidKeys.has(p.post)) };
   const colOf = k => cb.columns.find(c => c.key === k);
-  const matchedN = survey.design === "prepost-sheets" ? survey.matching.pairs.length : survey.n;
+  const matchedN = survey.design === "prepost-sheets" ? survey.matching.pairs.length : countCompleteRows(survey);
   const useUnpaired = survey.design === "prepost-sheets" && matchedN < 5;
 
   // 비매칭용 원자료 전체 (사전 시트 전체 응답)
@@ -140,6 +141,7 @@ export function prepostAnalysis(survey, { scoreBasis = "exact" } = {}) {
       pairs: survey.matching.pairs.length, preOnly: survey.matching.preOnly.length, postOnly: survey.matching.postOnly.length,
       dupPre: survey.matching.dupPre, dupPost: survey.matching.dupPost, candidates: survey.matching.candidates.length, keyDesc: survey.matching.keyDesc,
     },
+    attrition: useUnpaired ? null : attritionCheck(survey, scalePairs, fullValues, colOf),
     items, numericItems, domains,
     significantItems: items.filter(it => it.primary.pAdj < 0.05 && it.diff > 0).length,
   };
@@ -147,10 +149,40 @@ export function prepostAnalysis(survey, { scoreBasis = "exact" } = {}) {
   return result;
 }
 
-/** 한 묶음 검정 결과의 primary 에 Holm 보정 p(pAdj)를 붙인다. p 가 없는 검정은 1로 두고 보정함 */
+/** 한 시트 자료: 사전·사후 짝을 하나라도 모두 응답한 사람 수(사후 무응답자는 '매칭'으로 세지 않음) */
+function countCompleteRows(survey) {
+  let n = 0;
+  for (let i = 0; i < survey.n; i++) if (survey.pairs.some(p => Number.isFinite(p.preValues[i]) && Number.isFinite(p.postValues[i]))) n++;
+  return n;
+}
+
+/**
+ * 이탈 점검: 사전만 응답한 사람과 사전·사후 모두 응답한 사람의 '사전 점수' 비교(문항 절반 이상 응답자의 평균, 원척도).
+ * 차이가 크면 매칭 응답자의 변화가 전체 참여자를 대표하지 못할 수 있음. 비교할 수 없으면 null
+ * @returns {{nMatched:number, nPreOnly:number, meanMatched:number, meanPreOnly:number, diff:number, p:number, effect:number, effectName:string, untestable?:string}|null}
+ */
+function attritionCheck(survey, pairs, fullValues, colOf) {
+  const scale = colOf(pairs[0]?.pre)?.scale;
+  if (!scale || pairs.some(p => { const s = colOf(p.pre).scale; return s?.min !== scale.min || s?.max !== scale.max; })) return null;
+  const sheets = survey.design === "prepost-sheets";
+  const cols = pairs.map(p => (sheets ? fullValues(p.pre) : p.preValues));
+  const done = sheets ? new Set(survey.matching.pairs.map(p => p.pre)) : null;
+  const matched = [], preOnly = [];
+  for (let i = 0; i < cols[0].length; i++) {
+    const v = cols.map(c => c[i]).filter(Number.isFinite);
+    if (v.length < Math.ceil(pairs.length / 2)) continue;
+    const complete = sheets ? done.has(i) : pairs.some(p => Number.isFinite(p.preValues[i]) && Number.isFinite(p.postValues[i]));
+    (complete ? matched : preOnly).push(mean(v));
+  }
+  const t = welchT(matched, preOnly);
+  if (!t) return null;
+  return { nMatched: t.n1, nPreOnly: t.n2, meanMatched: t.m1, meanPreOnly: t.m2, diff: t.diff, p: t.p, effect: t.g, effectName: "g", ...(t.untestable ? { untestable: t.untestable } : {}) };
+}
+
+/** 한 묶음 검정 결과의 primary 에 Holm 보정 p(pAdj)를 붙인다. 검정할 수 없는 항목(p=NaN)은 비교 개수에서 빼고 NaN 으로 둔다 */
 function adjustFamily(list) {
-  const adj = holm(list.map(x => (Number.isFinite(x.primary.p) ? x.primary.p : 1)));
-  list.forEach((x, i) => { x.primary.pAdj = Number.isFinite(x.primary.p) ? adj[i] : NaN; });
+  const adj = holm(list.map(x => x.primary.p));
+  list.forEach((x, i) => { x.primary.pAdj = adj[i]; });
 }
 
 export { describe };

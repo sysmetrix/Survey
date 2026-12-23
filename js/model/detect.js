@@ -9,7 +9,8 @@ export const ROLES = {
 
 const TIMESTAMP_RE = /타임스탬프|timestamp|응답\s*일시|제출\s*일시|응답\s*시간|작성\s*일시|제출\s*시간|제출\s*시각|시작\s*시간|완료\s*시간|submitted\s*at|submit\s*date|date\s*submitted|start\s*date|end\s*date|completed\s*at|created\s*at/i;
 const ID_RE = /^\s*(id|#|no\.?|번호|순번|연번|학번|참여자\s*(번호|코드|id)|응답자\s*(번호|id)|고유\s*번호|식별\s*번호|관리\s*번호|submission\s*id|respondent\s*id|response\s*id|network\s*id|token|response\s*type)\s*$/i;
-const PII_RE = /이름|성명|연락처|전화|휴대|핸드폰|이메일|e-?mail|메일\s*주소|주소|생년월일|카카오/i;
+const WEAK_ID_RE = /network\s*id|token|response\s*type/i; // 이름만으로는 ID 라고 볼 수 없는 메타 열(고유값일 때만 ID)
+const PII_RE = /이름|성명|성함|실명|닉네임|별명|(참여자|참가자|학생|응답자|신청자|청소년|아동|자녀|보호자|학부모)\s*명(?![가-힣])|^\s*보호자\s*$|연락처|전화|휴대|핸드폰|이메일|e-?mail|메일\s*주소|주소|생년월일|카카오/i;
 const NPS_RE = /추천/;
 const DEMOG_RE = /^\s*(\d+[.)]\s*)?(성별|학년|연령(대)?|나이|지역|거주\s*지역|학교(급|명)?|소속|신분|구분|참여자\s*유형|유형|참여\s*(횟수|경로|기간|회차)|직업|가구\s*형태|학급|반|기수|회차|프로그램(명)?|참여\s*프로그램)\s*$/;
 const YEAR_WORD_RE = /연도|년도/;
@@ -17,6 +18,9 @@ const BIRTH_YEAR_RE = /출생|생년|태어난/;
 const TENURE_YEAR_RE = /시작|가입|입사|등록|활동\s*시작/;
 const TEXT_RE = /의견|건의|바라는|좋았던|아쉬운|개선|자유|하고\s*싶은|이유|소감|제안|느낀\s*점|기타/;
 const OVERALL_RE = /전반적|전체적|종합\s*만족|총체적|전체\s*만족|전반\s*만족/;
+const MULTI_RE = /복수\s*(응답|선택|체크)|중복\s*(응답|선택|체크)|모두\s*(고르|골라|선택해|체크|표시)|select\s*all|check\s*all/i;
+const YESNO_RE = /여부|유무|예\s*\/\s*아니|O\s*\/\s*X|(있|했|였|았|었)(나요|습니까|는지)/i;
+const OPINION_RE = /만족|도움|유익|친절|적절|흥미|편리|추천|좋|느끼|느낀|생각|수준|정도|다\s*[.*]?\s*(\([^)]*\)|\[[^\]]*\])?\s*$/;
 const DATE_VALUE_RE = /^\d{4}[./-]\s?\d{1,2}[./-]\s?\d{1,2}/;
 
 const TIME_WORDS = [
@@ -42,15 +46,19 @@ export function parseTime(header) {
   return null;
 }
 
+/** '사전 안내가 충분했다'처럼 구분 기호 없이 띄어쓰기만 있어 시점 표시인지 확실하지 않은 헤더 */
+const LOOSE_TIME_RE = /^\s*(사전|사후|이전|현재|참여\s*전|참여\s*후|pre|post)\s+[^\s_\-.:·)\]>】]/i;
+export const isLooseTime = header => LOOSE_TIME_RE.test(String(header)) && !!parseTime(header);
+
 /** 문항 짝 비교용 키 */
 export const normKey = s => String(s ?? "").replace(/^\s*(Q|문항|문)?\s*\d+(-\d+)?\s*[.)\]:]\s*/i, "").replace(/[\s?？.,·*]/g, "").toLowerCase();
 
 /** 표시용 문항명 — 번호·필수 표시·물음표만 정리하고 내용은 자르지 않음(보고서에서 문항이 잘리지 않도록) */
-export function shortLabel(header) {
+export function shortLabel(header, { keepTime = false } = {}) {
   let h = String(header ?? "").trim();
   const grid = h.match(/^(.*?)\s*\[([^\]]+)\]\s*$/); // 구글폼 그리드 "질문 [행]"
   if (grid && grid[2].trim()) h = grid[2];
-  const t = parseTime(h);
+  const t = !keepTime && parseTime(h);
   if (t) h = h.match(PREFIX_RE)?.[2] ?? h.match(SUFFIX_RE)?.[1] ?? h;
   h = h.replace(/^\s*(\[필수\]|\(필수\)|\*|※)\s*/, "")
     .replace(/\s*(\(필수\)|\[필수\]|\(required\)|\*필수)\s*/gi, " ")
@@ -96,8 +104,11 @@ function missingCodeCandidates(finite, nNonBlank) {
   return { codes: codes.sort((a, b) => a - b).map(String), rest };
 }
 
-const SCALE_CANDIDATES = [[1, 4], [1, 5], [1, 7], [0, 10], [1, 10]];
-function inferScale(min, max) {
+const SCALE_CANDIDATES = [[1, 4], [1, 5], [1, 7], [1, 10], [0, 4], [0, 5], [0, 10]];
+/** 관측값 → 척도 범위 추정. values 를 주면 6점이 최고점으로 몰린 경우를 6점 척도로 본다(7점 척도라면 7이 하나도 없기 어려움) */
+function inferScale(min, max, values = []) {
+  const top = values.filter(v => v === 6).length;
+  if (min >= 1 && max === 6 && top >= 3 && top / values.length >= 0.25) return { min: 1, max: 6 };
   for (const [a, b] of SCALE_CANDIDATES) if (min >= a && max <= b) return { min: a, max: b };
   return { min, max };
 }
@@ -116,8 +127,18 @@ export function detectColumn(header, values) {
   if (TIMESTAMP_RE.test(h) || nonBlank.filter(v => v instanceof Date || DATE_VALUE_RE.test(String(v))).length / n >= 0.9) {
     return { role: "timestamp", confidence: 0.95, reason: "응답일시 형식" };
   }
-  if (ID_RE.test(h) && distinct.size >= n * 0.9) return { role: "id", confidence: 0.95, reason: "ID 열 이름·고유값" };
+  // 중복이 섞여 있어도 이름이 ID 열이면 문항으로 분석하지 않는다(중복은 매칭 단계에서 알림)
+  if (ID_RE.test(h) && (distinct.size >= n * 0.9 || !WEAK_ID_RE.test(h))) return distinct.size >= n * 0.9
+    ? { role: "id", confidence: 0.95, reason: "ID 열 이름·고유값" }
+    : { role: "id", confidence: 0.75, reason: `ID 열 이름 · 중복값 ${n - distinct.size}건 확인 필요` };
   if (PII_RE.test(h)) return { role: "ignore", pii: true, confidence: 0.9, reason: "개인정보 추정 열 (매칭키로 사용 가능)" };
+
+  // '복수응답·모두 선택' 문항은 "1, 3" 같은 숫자 코드라도 척도로 읽지 않는다
+  const tokens = nonBlank.flatMap(v => String(v).split(/,\s*|;\s*|\n/).map(s => s.trim()).filter(Boolean));
+  const tset = new Set(tokens);
+  if (MULTI_RE.test(h) && tset.size <= 30 && (tset.size <= tokens.length * 0.5 || nonBlank.some(v => /,|;|\n/.test(String(v)))) && !matchLabelSet(nonBlank)) {
+    return { role: "multi", options: [...tset], delimiter: ",", confidence: 0.85, reason: "복수응답 문항 이름" };
+  }
 
   // 숫자형
   const numsAll = nonBlank.map(toNum);
@@ -141,11 +162,15 @@ export function detectColumn(header, values) {
       const rmin = Math.min(...mc.rest), rmax = Math.max(...mc.rest), rd = new Set(mc.rest).size;
       const tag = ` · 결측 코드 후보 ${mc.codes.join(", ")}`;
       if (NPS_RE.test(h) && (rmax >= 7 || rmin === 0)) return { role: "nps", scale: { min: 0, max: 10 }, suggestMissing: mc.codes, confidence: 0.8, reason: `추천의향 0~10점${tag}` };
-      if (rd >= 2 || n < 5) return { role: "likert", scale: inferScale(rmin, rmax), suggestMissing: mc.codes, confidence: 0.75, reason: `정수 ${rmin}~${rmax}${tag}` };
+      if (rd >= 2 || n < 5) return { role: "likert", scale: inferScale(rmin, rmax, mc.rest), suggestMissing: mc.codes, confidence: 0.75, reason: `정수 ${rmin}~${rmax}${tag}` };
     }
     if (ints && d <= 11 && min >= 0 && max <= 10) {
       if (NPS_RE.test(h) && (max >= 7 || min === 0)) return { role: "nps", scale: { min: 0, max: 10 }, confidence: 0.85, reason: "추천의향 0~10점" };
-      if (d >= 2 || n < 5) return { role: "likert", scale: inferScale(min, max), confidence: 0.8, reason: `정수 ${min}~${max}` };
+      // 1/2·0/1 두 값뿐인 '여부'형 문항(예=1, 아니오=2)은 만족도 점수로 환산하지 않는다
+      if (d === 2 && max - min === 1 && (max === 1 || max === 2) && (YESNO_RE.test(h) || (n >= 20 && !OPINION_RE.test(h)))) {
+        return { role: "demographic", binary: true, confidence: 0.55, reason: `두 값(${min}·${max})만 있는 문항 — 척도가 아닌 예/아니오형으로 추정` };
+      }
+      if (d >= 2 || n < 5) return { role: "likert", scale: inferScale(min, max, finite), confidence: 0.8, reason: `정수 ${min}~${max}` };
     }
     if (ID_RE.test(h) || (ints && distinct.size === n && n > 10 && max - min + 1 === n)) return { role: "id", confidence: 0.6, reason: "연속 고유 번호" };
     return { role: "numeric", confidence: 0.6, reason: "연속형 숫자" };
@@ -164,14 +189,12 @@ export function detectColumn(header, values) {
     const labelMap = {};
     nonBlank.forEach((v, i) => { if (lead[i] !== null) labelMap[String(v).trim()] = lead[i]; });
     if (NPS_RE.test(h) && Math.max(...ln) >= 7) return { role: "nps", scale: { min: 0, max: 10 }, labelMap, confidence: 0.75, reason: "번호 붙은 추천의향" };
-    return { role: "likert", scale: inferScale(Math.min(...ln), Math.max(...ln)), labelMap, confidence: 0.75, reason: "번호가 붙은 보기" };
+    return { role: "likert", scale: inferScale(Math.min(...ln), Math.max(...ln), ln), labelMap, confidence: 0.75, reason: "번호가 붙은 보기" };
   }
 
   // 복수응답
   const withDelim = nonBlank.filter(v => /,\s*|;|\n/.test(String(v))).length;
   if (withDelim / n >= 0.15 && !TEXT_RE.test(h)) {
-    const tokens = nonBlank.flatMap(v => String(v).split(/,\s*|;\s*|\n/).map(s => s.trim()).filter(Boolean));
-    const tset = new Set(tokens);
     if (tset.size <= 30 && tset.size <= tokens.length * 0.5) {
       return { role: "multi", options: [...tset], delimiter: ",", confidence: 0.7, reason: `구분자 포함 응답 ${Math.round(withDelim / n * 100)}%` };
     }
@@ -183,12 +206,16 @@ export function detectColumn(header, values) {
     return { role: "demographic", confidence: DEMOG_RE.test(h) ? 0.9 : 0.7, reason: `범주 ${distinct.size}개` };
   }
   if (avgLen > 5 || TEXT_RE.test(h)) return { role: "text", confidence: 0.8, reason: `평균 ${Math.round(avgLen)}자` };
+  // 짧은 글자값이 대부분 서로 다르면 이름·별칭 등 개인을 가리키는 값일 수 있어 집단 구분에 쓰지 않는다
+  if (n >= 3 && distinct.size > n * 0.6 && !DEMOG_RE.test(h)) return { role: "ignore", confidence: 0.5, reason: "값이 대부분 서로 달라 개인 식별 정보일 수 있음" };
   return { role: distinct.size <= 20 ? "demographic" : "ignore", confidence: 0.4, reason: "판별 불확실" };
 }
 
 /** 척도 범위 조화: 같은 시트 척도 문항 중 가장 흔한 범위로 맞춤 (예: 1~4만 관측된 5점 문항) */
 export function harmonizeScales(columns) {
   const likert = columns.filter(c => c.role === "likert" && c.scale && !c.labelSetId);
+  // 같은 자료의 10점 척도 문항에 0점이 있으면 1~10으로 추정한 문항도 0~10 척도로 본다
+  if (likert.some(c => c.scale.min === 0 && c.scale.max === 10 && c.observedMax > 7)) likert.forEach(c => { if (c.scale.min === 1 && c.scale.max === 10) c.scale = { min: 0, max: 10 }; });
   const counts = new Map();
   likert.forEach(c => { const k = `${c.scale.min}-${c.scale.max}`; counts.set(k, (counts.get(k) || 0) + 1); });
   const common = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
@@ -197,6 +224,31 @@ export function harmonizeScales(columns) {
   likert.forEach(c => {
     if (c.scale.min === cmin && c.scale.max < cmax && c.observedMax !== undefined && c.observedMax <= cmax) c.scale = { min: cmin, max: cmax };
   });
+}
+
+/** 관측 최고점이 척도 최고점과 같은 흔한 척도(5·7점, 0~10점)만 '확인된' 범위로 본다 */
+const isFullScale = (scale, observedMax) => observedMax === scale.max && (scale.max === 5 || scale.max === 7 || scale.max === 10) && !(scale.min === 1 && scale.max === 10) && !(scale.min === 0 && scale.max === 5);
+
+/**
+ * 자동 판별한 사전·사후 짝의 척도 범위 통일 — 사전에 5점 응답이 없어 1~4로 추정된 경우 등.
+ * 두 쪽 모두 최고점까지 관측된 서로 다른 척도(5점과 7점 등)는 실제로 다른 척도일 수 있어 그대로 두고 확인을 받는다.
+ */
+export function harmonizePairScales(columns) {
+  const auto = columns.filter(c => c.role === "likert" && c.scale && !c.labelSetId && c.pairKey);
+  for (const a of auto.filter(c => c.time === "pre")) {
+    const b = auto.find(c => c.time === "post" && c.pairKey === a.pairKey);
+    if (!b || (a.scale.min === b.scale.min && a.scale.max === b.scale.max)) continue;
+    const min = Math.min(a.scale.min, b.scale.min), max = Math.max(a.scale.max, b.scale.max);
+    if ([a, b].some(c => c.scale.max < max && isFullScale(c.scale, c.observedMax))) continue;
+    a.scale = { min, max }; b.scale = { min, max };
+  }
+}
+
+/** 숫자 응답만으로 추정해 확인이 필요한 척도 범위 표시(scaleGuessed) — 같은 범위를 끝까지 쓴 문항이 하나라도 있으면 확인된 것으로 봄 */
+export function markGuessedScales(columns) {
+  const likert = columns.filter(c => c.role === "likert" && c.scale && !c.labelSetId);
+  const same = (a, b) => a.scale.min === b.scale.min && a.scale.max === b.scale.max;
+  likert.forEach(c => { if (!likert.some(o => same(o, c) && isFullScale(o.scale, o.observedMax))) c.scaleGuessed = true; });
 }
 
 export const isOverallHeader = h => OVERALL_RE.test(String(h ?? ""));

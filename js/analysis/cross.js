@@ -28,7 +28,7 @@ export function compareGroups(groupVals, groupNames, { minN = 2, smallN = DEFAUL
     if (!t) return { stats, test: null, nonparam: mw, smallGroupN };
     return {
       stats, smallGroupN,
-      test: { name: "Welch t", stat: t.t, statLabel: "t", df: t.df, p: t.p, ci: t.ci, effect: t.g, effectName: "g", effectLabel: dLabel(t.g) },
+      test: { name: "Welch t", stat: t.t, statLabel: "t", df: t.df, p: t.p, ...(t.untestable ? { untestable: t.untestable } : {}), ci: t.ci, effect: t.g, effectName: "g", effectLabel: dLabel(t.g) },
       nonparam: mw && { name: "Mann-Whitney", p: mw.p, stat: mw.W, effect: mw.rb, effectName: "r" },
     };
   }
@@ -110,7 +110,7 @@ function computeCross(survey, items, domainsRes, { maxGroups, minGroupN }) {
       const cmp = compareGroups(groupsOf(totalComp.map(x => (x === null ? null : x * 100))), names, { minN: minGroupN });
       total = { key: "ALL", label: "전체 만족도(100점)", ...cmp };
     }
-    const ps = rows.map(r => r.test?.p ?? 1);
+    const ps = rows.map(r => r.test?.p ?? NaN);
     const adj = holm(ps), adjBH = benjaminiHochberg(ps);
     rows.forEach((r, i) => { r.pHolm = r.test ? adj[i] : null; r.pBH = r.test ? adjBH[i] : null; });
     out.push({

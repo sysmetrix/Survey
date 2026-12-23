@@ -2,7 +2,7 @@
 // event 는 아래 ALLOW 목록에 있는 것만 전송되고, extra 는 이벤트별 허용 키·40자 이하 문자열만 통과한다.
 // 그 밖의 것(등록 안 된 이벤트, 허용 밖 키, 긴 문자열)은 코드 레벨에서 구조적으로 버려져
 // 실수로 설문 문항·응답 같은 내용이 섞여 나갈 수 없다(README 개인정보 원칙 유지 장치).
-import { rpcRequest } from "../auth/api.js";
+import { rpcRequest, CLOUD_ENABLED } from "../auth/api.js";
 
 const ANON_ID_KEY = "survey-v5-anon-id";
 const SRC_KEY = "survey-v5-src";
@@ -95,7 +95,7 @@ function getDeviceBrowser() {
 let appVersion = "";
 let getOrg = () => ""; // main.js 가 state.settings.orgName 을 넘겨줌(설정이 바뀌면 다음 이벤트부터 바로 반영되도록 매번 호출)
 let sender = events => rpcRequest("track_events", { events });
-let enabled = true; // 클라우드 통계 서버가 없으면 main.js 가 false 로 넘겨 이벤트를 아예 만들지 않는다
+let enabled = CLOUD_ENABLED; // 클라우드 통계 서버가 없으면 이벤트·익명 ID·전송 타이머를 아예 만들지 않는다
 let queue = [];
 let timer = 0;
 

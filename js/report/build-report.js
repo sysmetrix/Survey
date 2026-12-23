@@ -1,45 +1,121 @@
 // 분석 결과 → 보고서 블록 (규칙 기반 개조식 서술)
-import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, sigPhrase, sigStar, sigP, isSig, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
+import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, sigPhrase, sigStar, sigP, isSig, effectNameOf, ciText, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
+import { displayCross, displayLevels, MERGE_NOTE, OMIT_NOTE } from "../narrative/small-groups.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
+import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
-import { METRICS } from "../evaluation/kpi.js";
+import { METRICS, shownRate, kpiRateText } from "../evaluation/kpi.js";
+import { score100, currentNps, npsTimeTag, npsHeadline } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
-import { koDate } from "../core/util.js";
+import { koDate, round } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
-import { measurementQuality, measurementQualityLabel } from "../evaluation/measurement-quality.js";
+import { measurementQuality, summarizeQuality, measurementQualityLabel } from "../evaluation/measurement-quality.js";
 import { measurementResults } from "../evaluation/measurement-results.js";
 import { representativenessCheck, REP_DIFF_CAUTION } from "../analysis/representativeness.js";
 import { validateKpiEvidence } from "../evaluation/reference-evidence.js";
 
-const DEFAULT_LEVEL_LABELS = {
-  4: ["전혀 그렇지 않다", "그렇지 않다", "그렇다", "매우 그렇다"],
-  5: ["전혀 그렇지 않다", "그렇지 않다", "보통", "그렇다", "매우 그렇다"],
-  7: ["전혀 아니다", "아니다", "약간 아니다", "보통", "약간 그렇다", "그렇다", "매우 그렇다"],
+// 라벨 사전(label-sets.js)의 표기는 비교용으로 띄어쓰기를 없앤 형태라, 표 머리글에 쓸 표기를 따로 둔다
+const SHOWN_LABELS = {
+  agree4: ["전혀 그렇지 않다", "그렇지 않다", "그렇다", "매우 그렇다"],
+  agree5: ["전혀 그렇지 않다", "그렇지 않다", "보통", "그렇다", "매우 그렇다"],
+  agree7: ["전혀 그렇지 않다", "그렇지 않다", "약간 그렇지 않다", "보통", "약간 그렇다", "그렇다", "매우 그렇다"],
+  satis4: ["매우 불만족", "불만족", "만족", "매우 만족"],
+  satis5: ["매우 불만족", "불만족", "보통", "만족", "매우 만족"],
+  help5: ["전혀 도움이 되지 않았다", "도움이 되지 않았다", "보통", "도움이 되었다", "매우 도움이 되었다"],
+  quality5: ["매우 미흡", "미흡", "보통", "우수", "매우 우수"],
+  freq5: ["전혀 없다", "거의 없다", "가끔", "자주", "항상"],
+  agree4_en: ["Strongly disagree", "Disagree", "Agree", "Strongly agree"],
+  agree5_en: ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"],
+  satis5_en: ["Very dissatisfied", "Dissatisfied", "Neutral", "Satisfied", "Very satisfied"],
+  likely5_en: ["Very unlikely", "Unlikely", "Neutral", "Likely", "Very likely"],
+  quality5_en: ["Very poor", "Poor", "Fair", "Good", "Excellent"],
 };
+export const RETRO_NOTE = "회고식 사전검사는 참여 이전 상태를 사후에 회상해 답하는 방식으로, 전후를 같은 기준으로 답하게 해 응답 기준이 달라지는 문제(반응 이동)를 줄이는 장점이 있음. 다만 회상이 부정확할 수 있고, 좋게 보이려는 응답(사회적 바람직성)과 긍정 쪽으로 답하는 경향(묵종) 때문에 변화가 실제보다 크게 나타날 수 있음";
 const q = s => `‘${s}’`;
 const H = (level, text, extra = {}) => ({ type: "heading", level, text, ...extra });
 const cellH = text => ({ text, shade: "header", bold: true });
 /** alphaLabel(짧은 판정어) → 문장 속 서술어에 붙는 형태("다소 낮음" → "다소 낮은 수준") */
 const ALPHA_LEVEL_PHRASE = { "매우 우수": "매우 우수한 수준", "양호": "양호한 수준", "수용 가능": "수용 가능한 수준", "다소 낮음": "다소 낮은 수준", "낮음": "낮은 수준" };
 
-/** 척도 수준 라벨 (코드북 라벨 → 기본 라벨 → n점) */
-export function levelLabels(col, min, max) {
-  const k = max - min + 1;
-  if (col?.labelMap) {
-    const inv = {};
-    Object.entries(col.labelMap).forEach(([raw, v]) => { if (!inv[v] || raw.length < inv[v].length) inv[v] = raw.replace(/^\s*\d+[.)]\s*/, ""); });
-    const arr = Array.from({ length: k }, (_, i) => inv[min + i]);
-    if (arr.every(Boolean)) return arr;
-  }
-  return DEFAULT_LEVEL_LABELS[k] || Array.from({ length: k }, (_, i) => `${min + i}점`);
+/** 문항 보기가 속한 라벨 세트. 숫자로만 받은 문항은 동의형으로 봄(기존 관행), 사전에 없는 보기는 null */
+function labelSetOf(col, min, max) {
+  const map = col?.labelMap && Object.keys(col.labelMap).length ? col.labelMap : null;
+  if (!map) return LABEL_SETS.find(s => s.id === `agree${max - min + 1}`) || null;
+  const fits = s => { if (s.min !== min || s.max !== max) return false; const m = mapWithSet(Object.keys(map), s); return m.size > 0 && Object.entries(map).every(([raw, v]) => m.get(raw.trim()) === v); };
+  return LABEL_SETS.find(s => s.id === col.labelSetId && fits(s)) || LABEL_SETS.find(fits) || null;
 }
 
-function fmtKpi(v, metric, unit) {
+/** 원자료 보기 문구 → 수준별 라벨 (응답이 없던 수준은 undefined) */
+function rawLabels(col, min, max) {
+  const inv = {};
+  Object.entries(col?.labelMap || {}).forEach(([raw, v]) => { if (!inv[v] || raw.length < inv[v].length) inv[v] = raw.replace(/^\s*\d+[.)]\s*/, ""); });
+  return Array.from({ length: max - min + 1 }, (_, i) => inv[min + i]);
+}
+
+/** 척도 수준 라벨: 원자료 보기가 다 있으면 그대로, 빠진 수준이 있으면 같은 라벨 세트의 표기, 세트도 모르면 n점 */
+export function levelLabels(col, min, max) {
+  const raw = rawLabels(col, min, max);
+  if (raw.every(Boolean)) return raw;
+  const set = labelSetOf(col, min, max);
+  if (set) return SHOWN_LABELS[set.id] || set.levels.map(l => l[0]);
+  return raw.map((l, i) => l || `${min + i}점`);
+}
+
+const LEVEL_LIMIT = 6; // 최대점 - 최소점이 이보다 크면(0~10점 등) 분포표를 만들지 않음
+/**
+ * 응답 분포를 함께 실을 수 있는 문항끼리 묶음 — 동의형·만족형처럼 보기가 다르면 한 머리글을 쓸 수 없음 (문항 수가 많은 묶음부터)
+ * @returns {{min:number, max:number, name:string, labels:string[], items:object[]}[]}
+ */
+export function labelGroups(items, colOf) {
+  const groups = new Map();
+  items.filter(it => it.max - it.min <= LEVEL_LIMIT).forEach(it => {
+    const col = colOf(it.key), set = labelSetOf(col, it.min, it.max), labels = levelLabels(col, it.min, it.max);
+    const key = `${it.min}-${it.max}/${set ? set.id : labels.join("|")}`;
+    const g = groups.get(key) || groups.set(key, { min: it.min, max: it.max, name: set ? set.name.replace(/\(.*$/, "") : "", labels, items: [] }).get(key);
+    if (rawLabels(col, it.min, it.max).every(Boolean) && !g.hasRaw) { g.labels = labels; g.hasRaw = true; }
+    g.items.push(it);
+  });
+  return [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+}
+/** 역채점 문항 표시 (문항명에 이미 적혀 있으면 덧붙이지 않음) */
+export const reverseTag = it => (it.reverse && !/역\s*(문항|채점)|\(R\)|\[R\]/i.test(it.label) ? `${it.label}(역채점)` : it.label);
+export const REVERSE_FIG_NOTE = "역채점 문항은 점수를 뒤집은 뒤의 분포로, 실제로 고른 보기는 범례와 반대임";
+
+function fmtKpi(v, metric) {
   if (!Number.isFinite(v)) return "-";
   if (["mean", "prepostDiff", "effectSize", "score100", "postScore100", "prepostDiff100", "numericMean", "numericMedian", "numericPrepostDiff"].includes(metric)) return f2(v);
   if (Number.isInteger(v)) return v.toLocaleString("ko-KR");
   return f1(v);
+}
+/** 목표·실적 문구. 목표가 없으면 "미설정", 기준에 못 미친 실적이 반올림으로 목표와 같아 보이면 자릿수를 늘림(79.97 → "80.0" 방지) */
+const kpiTarget = r => (Number.isFinite(r.targetValue) ? `${fmtKpi(r.targetValue, r.metric)}${r.unit || ""}` : "미설정");
+const kpiActualValue = r => {
+  if (!Number.isFinite(r.actualValue)) return "-";
+  let s = fmtKpi(r.actualValue, r.metric);
+  if (Number.isFinite(r.targetValue) && r.judgment !== "달성" && r.actualValue !== r.targetValue) {
+    for (let d = 2; d <= 4 && Number(s.replace(/,/g, "")) === r.targetValue; d++) s = round(r.actualValue, d).toFixed(d);
+  }
+  return `${s}${r.unit || ""}`;
+};
+export { kpiTarget as kpiTargetText, kpiActualValue as kpiActualText };
+
+/**
+ * 종합 판단 재료 (보고서·발표 공용): 유의한 하락과 낮은 전반 점수를 먼저 가려내고, 근거가 있을 때만 '양호'라고 함
+ * @returns {{sat:number, satLow:boolean, declined:object[], droppedNoTest:object[], allDeclined:boolean, good:boolean}}
+ */
+export function overallOutlook(A, E, t) {
+  const P = A.prepost, all = P?.domains.find(d => d.id === "ALL") || (P?.items.length === 1 ? P.items[0] : null);
+  const sat = A.overallItem ? A.overallItem.score100 : A.total?.score100 ?? NaN;
+  const satLow = Number.isFinite(sat) && sat < t.level[2];
+  const declined = (P?.items || []).filter(i => isSig(i.primary) && i.diff < 0);
+  const droppedNoTest = (P?.items || []).filter(i => !Number.isFinite(sigP(i.primary)) && i.diff < 0); // 모두 같은 폭으로 떨어져 검정은 못 하지만 '양호'는 아님
+  const allDeclined = !!all && isSig(all.primary) && all.diff < 0;
+  const manyNegative = A.items.some(i => i.bottom2 >= 20);
+  const allUp = !!P?.items.length && P.items.every(i => isSig(i.primary) && i.diff > 0);
+  const allAchieved = !!E?.summary?.measured && E.summary.achieved === E.summary.measured;
+  const good = !satLow && !declined.length && !droppedNoTest.length && !allDeclined && !manyNegative && (Number.isFinite(sat) || allUp || allAchieved);
+  return { sat, satLow, declined, droppedNoTest, allDeclined, good };
 }
 const PCT_LIKE = new Set(["score100", "top2", "postScore100", "improvedRate", "prepostDiff100"]);
 
@@ -67,7 +143,8 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   if (ALLP) sum.push(B("sum.prepost", 1, `□ 성과 변화: 사전 ${f2(ALLP.mPre)}점 → 사후 ${f2(ALLP.mPost)}점(**${signed(ALLP.diff)}점**), ${sigPhrase(ALLP.primary.p)}`));
   if (overall) sum.push(B("sum.overall", 1, `□ 만족도: ${overall.label} 평균 ${f2(overall.mean)}점(100점 환산 **${f2(overall.score100)}점**)으로 ${levelWord(overall.score100, t)}임`));
   else if (tot && Number.isFinite(tot.score100)) sum.push(B("sum.total", 1, `□ 만족도: 척도 문항 전체 평균 100점 환산 **${f2(tot.score100)}점**으로 ${levelWord(tot.score100, t)}임`));
-  if (A.nps.length) sum.push(B("sum.nps", 1, `□ 순추천지수(NPS): ${signed(A.nps[0].nps, 1)}점`, true));
+  const nps0 = currentNps(A.nps)[0];
+  if (nps0) sum.push(B("sum.nps", 1, `□ ${npsHeadline(nps0, A.nps)}: ${signed(nps0.nps, 1)}점`, true));
   if (detailItems.length >= 2) sum.push(B("sum.items", 1, `□ 최고 문항 ${q(detailItems[0].label)}(${f2(detailItems[0].score100)}점), 최저 문항 ${q(detailItems.at(-1).label)}(${f2(detailItems.at(-1).score100)}점)`, true));
   const impTheme = A.text.flatMap(tx => tx.themes.filter(th => th.negative >= 2)).sort((a, b) => b.negative - a.negative)[0]?.name;
   if (impTheme) sum.push(B("sum.text", 1, `□ 주요 개선 요구: ${q(impTheme)} 관련 의견`, true));
@@ -77,13 +154,13 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     if (linked.length) {
       push(H(2, "분석 해석 근거"));
       bullets(linked.map(({ r, evidence }) => B(`evidence.${r.id}`, 1, `${q(r.name)} 해석에는 [${evidence.id}] ${evidence.title}의 원칙을 적용함: ${evidence.principle} 적용 사유: ${r.evidenceRationale}. 적용 한계: ${evidence.caution}`)));
-      push({ type: "table", caption: "성과지표 해석 근거 추적표", columns: [{ weight: 1.8 }, { weight: 2.3 }, { weight: 3.9, align: "LEFT" }], rows: [["성과지표", "근거 출처", "검증 기록"].map(cellH), ...linked.map(({ r, evidence }) => [r.name, `${evidence.title}\n${evidence.url}`, { text: `원문 위치: ${evidence.locator}\n확인일: ${evidence.checkedAt}\n적용 사유: ${r.evidenceRationale}\n적용 한계: ${evidence.caution}`, align: "LEFT" }])], notes: ["주: 관리자가 원문 검토를 확인하고 적용 사유를 입력한 출처만 표시함. 통계 계산값은 설문 원자료와 계산식에서 산출되며, 출처는 해석 원칙과 적용 한계를 제공함."] });
+      push({ type: "table", caption: "성과지표 해석 근거 추적표", columns: [{ weight: 1.8 }, { weight: 2.3 }, { weight: 3.9, align: "LEFT" }], rows: [["성과지표", "근거 출처", "검증 기록"].map(cellH), ...linked.map(({ r, evidence }) => [r.name, `${evidence.title}\n${evidence.url}`, { text: `원문 위치: ${evidence.locator}\n확인일: ${evidence.checkedAt}\n적용 사유: ${r.evidenceRationale}\n적용 한계: ${evidence.caution}`, align: "LEFT" }])], notes: ["주: 담당자가 원문 검토를 확인하고 적용 사유를 입력한 출처만 표시함. 통계 계산값은 설문 원자료와 계산식에서 산출되며, 출처는 해석 원칙과 적용 한계를 제공함."] });
     }
   }
-  const quality = measurementQuality(CB, A);
+  const quality = summarizeQuality(measurementQuality(CB, A), CB.columns);
   if (quality.length) {
     push(H(2, "측정의 한계와 확인 사항"));
-    bullets(quality.map((issue, i) => B(`quality.${i}`, 1, `${measurementQualityLabel[issue.level]}: ${issue.msg}`)));
+    bullets(quality.map((issue, i) => B(`quality.${issue.code}.${issue.domainId || issue.keys?.[0] || i}`, 1, `${measurementQualityLabel[issue.level]}: ${issue.msg}`)));
   }
   if (P) bullets([B("measurement.rule", 1, "참여 전후 관찰된 변화이며 대조군 없이 사업의 인과적 효과로 단정할 수 없음. 복수 문항은 동일 척도에서 응답자별 양 시점 공통 응답 문항이 절반 이상인 경우 평균을 계산함(계산 규칙 v2).")]);
 
@@ -119,7 +196,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   // ───── Ⅱ. 조사 개요 ─────
   push(H(1, "조사 개요"));
   const scaleCols = A.items.map(it => colOf(it.key)).filter(Boolean);
-  const scaleRange = scaleCols[0]?.scale || P?.items[0]?.scale;
+  const scaleRanges = [...new Set([...scaleCols.map(c => c.scale), ...(scaleCols.length ? [] : (P?.items || []).map(i => i.scale))].filter(Boolean).map(s => `${s.min}~${s.max}점`))];
   const parts = [
     A.items.length && `척도 문항 ${A.items.length}개`, A.numerics?.length && `연속형 수치 문항 ${A.numerics.length}개`, P && `사전·사후 척도 문항 ${P.items.length}쌍`, P?.numericItems?.length && `사전·사후 연속형 수치 ${P.numericItems.length}쌍`,
     A.nps.length && `추천의향 ${A.nps.length}개`, A.multi.length && `복수응답 ${A.multi.length}개`, A.text.length && `주관식 ${A.text.length}개`,
@@ -130,7 +207,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   ];
   if (P?.matching) ov.push(B("s.match", 2, `사전·사후 매칭 ${P.matching.pairs}명(사전만 응답 ${P.matching.preOnly}명, 사후만 응답 ${P.matching.postOnly}명) · 매칭 기준: ${P.matching.keyDesc}`, true));
   ov.push(B("s.items", 1, `조사 내용: ${parts.join(", ")}`, true));
-  if (scaleRange) ov.push(B("s.scale", 1, `척도: ${scaleRange.min}~${scaleRange.max}점(점수가 높을수록 긍정)`, true), B("s.score100", 2, `100점 환산 점수 = (평균 - 최소점) ÷ (최대점 - 최소점) × 100${A.meta.scoreBasis === "rounded" ? "(표에 적힌 소수 둘째 자리 평균으로 계산)" : "(반올림 전 평균으로 계산)"}, 긍정응답률 = 상위 2개 척도 응답 비율`, true));
+  if (scaleRanges.length) ov.push(B("s.scale", 1, `척도: ${scaleRanges.join(", ")}(점수가 높을수록 긍정)`, true), B("s.score100", 2, `100점 환산 점수 = (평균 - 최소점) ÷ (최대점 - 최소점) × 100${A.meta.scoreBasis === "rounded" ? "(표에 적힌 소수 둘째 자리 평균으로 계산)" : "(반올림 전 평균으로 계산)"}, 긍정응답률 = 상위 2개 척도 응답 비율`, true));
   if (A.reliability && Number.isFinite(A.reliability.alpha)) {
     const { alpha } = A.reliability;
     const [aLo, aHi] = A.reliability.alphaCi || [];
@@ -150,9 +227,9 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   if (A.respondents.length) {
     push(H(2, "응답자 특성"));
     const rows = [[cellH("구분"), cellH("항목"), cellH("응답자 수"), cellH("비율")]];
-    const narr = [];
-    A.respondents.forEach(r => {
-      const levels = r.levels.slice(0, 12);
+    const narr = [], shownLevels = A.respondents.map(r => displayLevels(r.levels));
+    A.respondents.forEach((r, ri) => {
+      const levels = shownLevels[ri].rows;
       const list = [...levels.map(l => [l.value, l.n, l.pct])];
       if (r.missing) list.push(["무응답", r.missing, r.missing / r.n * 100]);
       list.forEach((l, i) => {
@@ -161,11 +238,12 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         row.push(String(l[0]), l[1].toLocaleString("ko-KR"), f1(l[2]));
         rows.push(row);
       });
-      const top = [...r.levels].sort((a, b) => b.n - a.n)[0];
+      const top = levels.filter(l => !l.merged).sort((a, b) => b.n - a.n)[0];
       if (top) narr.push(B(`resp.${r.key}`, 1, `${josa(r.label, "은")} ${josa(q(top.value), "이")} ${f1(top.pct)}%(${top.n}명)로 가장 많음`));
     });
     rows.push([{ text: "전체", colSpan: 2, shade: "total", bold: true }, { text: A.meta.n.toLocaleString("ko-KR"), shade: "total", bold: true }, { text: "100.0", shade: "total", bold: true }]);
-    push({ type: "table", caption: "응답자 일반 특성", unit: "(단위: 명, %)", columns: [{ weight: 1.4 }, { weight: 2 }, { weight: 1 }, { weight: 1 }], rows });
+    push({ type: "table", caption: "응답자 일반 특성", unit: "(단위: 명, %)", columns: [{ weight: 1.4 }, { weight: 2 }, { weight: 1 }, { weight: 1 }], rows,
+      notes: [shownLevels.some(s => s.merged && !s.capped) && MERGE_NOTE.replace("집단은", "항목은").replace("작은 집단", "작은 항목"), shownLevels.some(s => s.capped) && "주: 항목이 12개를 넘는 특성은 인원이 적은 항목부터 ‘기타’로 묶음"].filter(Boolean) });
     bullets(narr);
   }
 
@@ -182,25 +260,28 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       const shade = r.judgment === "달성" ? "good" : r.judgment === "대체로 달성" ? "mid" : r.judgment === "미달성" ? "bad" : null;
       rows.push([
         { text: r.name, align: "LEFT" }, r.stage, { text: m.label + (r.targetRef && m.kind !== "manual" ? `\n(${r.targetRef})` : ""), align: "LEFT" },
-        `${fmtKpi(r.targetValue, r.metric, r.unit)}${r.unit || ""}`, `${fmtKpi(r.actualValue, r.metric, r.unit)}${Number.isFinite(r.actualValue) ? r.unit || "" : ""}`,
-        f1(r.rate), { text: r.judgment, shade, bold: true },
+        kpiTarget(r), kpiActualValue(r),
+        Number.isFinite(r.rate) ? f1(shownRate(r, t)) : r.criterion ? kpiRateText(r, t) : "-", { text: r.judgment, shade, bold: true },
       ]);
     });
     push({
       type: "table", caption: "성과지표 달성 현황", columns: [{ weight: 2.6, align: "LEFT" }, { weight: 1.1 }, { weight: 2.3, align: "LEFT" }, { weight: 1 }, { weight: 1 }, { weight: 1 }, { weight: 1.1 }], rows,
       notes: [
-        `주: 달성률 = 실적 ÷ 목표 × 100(하향 지표는 {1 - (실적 - 목표) ÷ |목표|} × 100). 판정: ${t.kpiAchieved}% 이상 달성, ${t.kpiMostly}~${t.kpiAchieved - 1}% 대체로 달성, ${t.kpiMostly}% 미만 미달성`,
+        `주: 달성률 = 실적 ÷ 목표 × 100(하향 지표는 {1 - (실적 - 목표) ÷ |목표|} × 100). 판정: ${t.kpiAchieved}% 이상 달성, ${t.kpiMostly}% 이상 ${t.kpiAchieved}% 미만 대체로 달성, ${t.kpiMostly}% 미만 미달성`,
         "목표 미설정은 미달성으로 판정하지 않음. 0·음수 목표는 방향에 따른 기준 충족 여부만 판정하고 달성률을 산출하지 않음",
       ],
     });
     const measured = E.results.filter(r => Number.isFinite(r.rate));
-    if (measured.length) push({ type: "figure", caption: "성과지표 달성률", chart: { kind: "kpiBullet", data: measured.map(r => ({ label: r.name, rate: r.rate })), opts: { mostly: t.kpiMostly } } });
+    if (measured.length) push({ type: "figure", caption: "성과지표 달성률", chart: { kind: "kpiBullet", data: measured.map(r => ({ label: r.name, rate: shownRate(r, t) })), opts: { mostly: t.kpiMostly } } });
     const det = [B("kpi.detail", 1, "지표별 결과", true)];
     E.results.forEach(r => {
-      const tv = `${fmtKpi(r.targetValue, r.metric, r.unit)}${r.unit || ""}`, av = `${fmtKpi(r.actualValue, r.metric, r.unit)}${r.unit || ""}`;
-      if (r.error && !Number.isFinite(r.rate)) det.push(B(`kpi.${r.id}`, 2, `${q(r.name)}: 측정 불가(${r.error})`));
-      else if (r.judgment === "달성") det.push(B(`kpi.${r.id}`, 2, `${q(r.name)}: 목표 ${tv} 대비 실적 ${josa(av, "으로")} **${f1(r.rate)}% 달성**`));
-      else det.push(B(`kpi.${r.id}`, 2, `${q(r.name)}: 목표 ${tv} 대비 실적 ${josa(av, "으로")} 달성률 ${f1(r.rate)}%(${r.judgment})`));
+      const tv = kpiTarget(r), av = kpiActualValue(r);
+      const line = r.error ? `측정 불가(${r.error})`
+        : r.criterion ? `목표 ${tv} 기준에 실적 ${josa(av, "으로")} ${r.judgment === "달성" ? "**기준을 충족함**" : "기준을 충족하지 못함"}(0·음수 목표는 달성률을 산출하지 않음)`
+        : !Number.isFinite(r.targetValue) ? `실적 ${av}(목표 미설정으로 달성 여부를 판정하지 않음)`
+        : r.judgment === "달성" ? `목표 ${tv} 대비 실적 ${josa(av, "으로")} **${kpiRateText(r, t)} 달성**`
+        : `목표 ${tv} 대비 실적 ${josa(av, "으로")} 달성률 ${kpiRateText(r, t)}(${r.judgment})`;
+      det.push(B(`kpi.${r.id}`, 2, `${q(r.name)}: ${line}`));
       if (r.facts && r.metric !== "manual") det.push(B(`kpi.${r.id}.facts`, 3, `산출 근거: ${r.facts}`));
     });
     bullets(det);
@@ -212,45 +293,57 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     const pb = [];
     if (ALLP) {
       pb.push(B("pp.all", 1, `사업 참여 전후 성과 문항 평균이 ${f2(ALLP.mPre)}점에서 ${f2(ALLP.mPost)}점으로 **${signed(ALLP.diff)}점** 변화하였으며, ${sigPhrase(ALLP.primary.p)} ${statParen(ALLP.primary)}`));
-      pb.push(B("pp.all.100", 2, `100점 환산 ${f2(ALLP.score100Pre)}점 → ${f2(ALLP.score100Post)}점(사전 대비 ${signed(ALLP.changePct, 1)}%)`));
+      pb.push(B("pp.all.100", 2, `100점 환산 ${f2(ALLP.score100Pre)}점 → ${f2(ALLP.score100Post)}점(${signed(ALLP.score100Post - ALLP.score100Pre)}점)`));
       if (Number.isFinite(ALLP.improvedPct)) pb.push(B("pp.all.improved", 2, `참여자의 ${f1(ALLP.improvedPct)}%(${ALLP.improved}명)가 사전보다 점수가 향상됨`));
-      if (Number.isFinite(ALLP.primary.effect)) pb.push(B("pp.all.effect", 2, `효과크기 ${ALLP.primary.effectName} = ${f2(ALLP.primary.effect)}(${ALLP.primary.effectLabel})`));
+      if (Number.isFinite(ALLP.primary.effect)) pb.push(B("pp.all.effect", 2, `효과크기 ${effectNameOf(ALLP.primary)} = ${f2(ALLP.primary.effect)}(${ALLP.primary.effectLabel})`));
     }
     // 영역·문항별 판단은 여러 검정을 반복한 결과이므로 Holm 보정 p(primary.pAdj) 기준
     P.domains.filter(d => d.id !== "ALL").forEach(d => pb.push(B(`pp.dom.${d.id}`, 1, `${q(d.name)} 영역: ${f2(d.mPre)}점 → ${f2(d.mPost)}점(${signed(d.diff)}점), ${sigPhrase(sigP(d.primary))}${sigStar(sigP(d.primary))}`)));
-    const sigUp = P.items.filter(i => isSig(i.primary) && i.diff > 0), nonSig = P.items.filter(i => !isSig(i.primary));
+    const sigUp = P.items.filter(i => isSig(i.primary) && i.diff > 0), nonSig = P.items.filter(i => Number.isFinite(sigP(i.primary)) && !isSig(i.primary)), noTest = P.items.filter(i => !Number.isFinite(sigP(i.primary)));
     const sigDown = P.items.filter(i => isSig(i.primary) && i.diff < 0);
     if (sigUp.length) pb.push(B("pp.sigup", 1, `유의한 향상을 보인 문항(${sigUp.length}개): ${sigUp.map(i => `${q(i.label)}(${signed(i.diff)}점)`).join(", ")}`));
     if (nonSig.length) pb.push(B("pp.nonsig", 1, `유의한 변화가 확인되지 않은 문항(${nonSig.length}개): ${nonSig.map(i => q(i.label)).join(", ")}`));
+    if (noTest.length) pb.push(B("pp.notest", 1, `응답자의 변화 폭이 모두 같아 검정할 수 없는 문항(${noTest.length}개): ${noTest.map(i => `${q(i.label)}(${signed(i.diff)}점)`).join(", ")}`));
     if (sigDown.length) pb.push(B("pp.sigdown", 1, `유의하게 감소한 문항(원인 점검 필요): ${sigDown.map(i => `${q(i.label)}(${signed(i.diff)}점)`).join(", ")}`));
     bullets(pb);
-    const rows = [["구분", "n", "사전 M(SD)", "사후 M(SD)", "변화량", "검정", "p", "보정 p", "효과크기"].map(cellH)];
+    const ppRows = [...P.domains, ...P.items];
+    const hasCounts = ppRows.some(x => Number.isFinite(x.improved)); // 비매칭 자료는 개인별 변화를 알 수 없음
+    const hasRankR = ppRows.some(x => effectNameOf(x.primary) === "순위이연 r"), hasEffectCi = ppRows.some(x => ciText(x.primary.effectCi));
+    const rows = [["구분", "n", "사전 M(SD)", "사후 M(SD)", "변화량", "변화량\n95% CI", "검정", "p", "보정 p", "효과크기", hasCounts && "향상/유지\n/하락"].filter(Boolean).map(cellH)];
     const pCell = p => pText(p).replace("p=", "").replace("p", "");
     const row = (r, isDom) => [
       { text: isDom ? `[${r.name}]` : r.label, align: "LEFT", bold: isDom, shade: isDom ? "sub" : null },
       { text: String(r.unpaired ? `${r.nPre}/${r.nPost}` : r.n), shade: isDom ? "sub" : null },
-      { text: `${f2(r.mPre)}(${f2(r.sdPre)})`, shade: isDom ? "sub" : null }, { text: `${f2(r.mPost)}(${f2(r.sdPost)})`, shade: isDom ? "sub" : null },
+      { text: `${f2(r.mPre)}\n(${f2(r.sdPre)})`, shade: isDom ? "sub" : null }, { text: `${f2(r.mPost)}\n(${f2(r.sdPost)})`, shade: isDom ? "sub" : null },
       { text: signed(r.diff), bold: isSig(r.primary), shade: isDom ? "sub" : null },
-      { text: `${r.primary.statLabel}=${statNum(r.primary)}`, shade: isDom ? "sub" : null },
+      { text: ciText(r.ci) || "-", shade: isDom ? "sub" : null },
+      { text: statCell(r.primary), shade: isDom ? "sub" : null },
       { text: pCell(r.primary.p), shade: isDom ? "sub" : null },
       { text: `${pCell(sigP(r.primary))}${sigStar(sigP(r.primary))}`, shade: isDom ? "sub" : null },
-      { text: Number.isFinite(r.primary.effect) ? `${r.primary.effectName}=${f2(r.primary.effect)}` : "-", shade: isDom ? "sub" : null },
+      { text: Number.isFinite(r.primary.effect) ? `${effectNameOf(r.primary)}=${f2(r.primary.effect)}${ciText(r.primary.effectCi) ? `\n${ciText(r.primary.effectCi)}` : ""}` : "-", shade: isDom ? "sub" : null },
+      ...(hasCounts ? [{ text: Number.isFinite(r.improved) ? `${r.improved}/${r.same}/${r.worse}` : "-", shade: isDom ? "sub" : null }] : []),
     ];
     P.domains.forEach(d => rows.push(row(d, true)));
     P.items.forEach(i => rows.push(row(i, false)));
     push({
       type: "table", caption: "사전·사후 점수 변화", unit: "(단위: 점)", compact: true,
-      columns: [{ weight: 2.5, align: "LEFT" }, { weight: 0.6 }, { weight: 1.2 }, { weight: 1.2 }, { weight: 0.9 }, { weight: 1 }, { weight: 0.8 }, { weight: 0.9 }, { weight: 1 }], rows,
+      columns: [{ weight: 1.8, align: "LEFT" }, { weight: 0.55 }, { weight: 0.75 }, { weight: 0.75 }, { weight: 0.75 }, { weight: 1.3 }, { weight: 0.95 }, { weight: 0.65 }, { weight: 0.95 }, { weight: 1.35 }, ...(hasCounts ? [{ weight: 1.1 }] : [])], rows,
       notes: [
-        P.unpaired ? "주: 사전·사후 응답자가 매칭되지 않아 독립표본 Welch t검정 적용(n=사전/사후)" : "주: 매칭 n≥30은 대응표본 t검정, n<30이고 차이점수가 정규분포를 따르지 않으면(Shapiro-Wilk p<.05) Wilcoxon 부호순위 검정(V, 효과크기 r) 적용",
+        P.unpaired ? "주: 사전·사후 응답자가 매칭되지 않아 독립표본 Welch t검정 적용(n=사전/사후)" : "주: 매칭 n≥30은 대응표본 t검정, n<30이고 차이점수가 정규분포를 따르지 않으면(Shapiro-Wilk p<.05) Wilcoxon 부호순위 검정(V) 적용",
         "보정 p는 영역끼리, 문항끼리 각각 Holm 방법으로 다중비교를 보정한 유의확률(전체 평균은 단일 검정이라 p와 같음). 유의 표시(*)와 굵은 변화량은 Holm 보정 유의확률 기준임",
-        "효과크기 d = 평균 변화 ÷ 차이점수 표준편차(0.2 작음, 0.5 중간, 0.8 큼), * p<.05, ** p<.01, *** p<.001",
-      ],
+        `변화량 95% CI는 평균 변화의 t분포 신뢰구간${hasRankR ? "으로, Wilcoxon 검정을 쓴 행에서는 검정 결과와 다를 수 있는 참고값임" : "임"}${hasCounts ? ". 향상/유지/하락은 사전보다 점수가 오른/같은/내린 응답자 수(명)" : ""}`,
+        `효과크기 ${P.unpaired ? "g = 평균 차이 ÷ 두 시점 통합 표준편차(소표본 보정" : "d = 평균 변화 ÷ 차이점수 표준편차("}${P.unpaired ? ", " : ""}0.2 작음, 0.5 중간, 0.8 큼), * p<.05, ** p<.01, *** p<.001`,
+        hasRankR && "순위이연 r = (오른 순위합 - 내린 순위합) ÷ 전체 순위합으로 -1~1 사이 값(0.1 작음, 0.3 중간, 0.5 큼)이며, d나 상관계수와 크기를 직접 비교할 수 없음",
+        hasEffectCi && "효과크기 아래 [ ]는 효과크기의 95% 신뢰구간",
+      ].filter(Boolean),
     });
     const sc = P.items[0].scale;
     push({ type: "figure", caption: "사전·사후 점수 비교", chart: { kind: "dumbbell", data: P.items.slice(0, 15).map(i => ({ label: i.label, pre: i.mPre, post: i.mPost, sig: isSig(i.primary) })), opts: { min: sc.min, max: sc.max } }, notes: ["○ 사전 ● 사후, * Holm 보정 p<.05"] });
     const note = (key, text) => push({ type: "paragraph", style: "note", key, text });
-    if (P.retrospective) note("pp.c.retro", "※ 회고식 사전검사(사후 시점에 참여 이전 상태를 회상하여 응답)로, 회상에 따른 응답 편향 가능성이 있음");
+    if (P.retrospective) note("pp.c.retro", `※ ${RETRO_NOTE}`);
+    // 사전만 응답하고 빠진 사람의 시작 점수가 다르면, 남은 사람의 변화를 전체 참여자의 변화로 넓혀 말할 수 없음
+    const at = P.attrition;
+    if (at && at.nPreOnly >= 5 && Number.isFinite(at.diff) && (at.p < 0.05 || Math.abs(at.effect) >= 0.5)) note("pp.c.attrition", `※ 사전만 응답한 ${at.nPreOnly}명의 사전 평균(${f2(at.meanPreOnly)}점)이 끝까지 응답한 ${at.nMatched}명(${f2(at.meanMatched)}점)과 달라, 위 변화를 전체 참여자의 변화로 넓혀 해석하는 데 주의가 필요함`);
     if (P.unpaired) note("pp.c.unpaired", "※ 동일 응답자 비교가 아니므로 개인의 변화로 단정할 수 없음");
     else if (P.matchedN < t.minN) note("pp.c.small", `※ 분석 대상 ${P.matchedN}명으로 표본이 작아 결과 일반화에 유의 필요`);
   }
@@ -276,7 +369,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     const pCell = p => pText(p).replace("p=", "").replace("p", "");
     P.numericItems.forEach(it => numericPairRows.push([
       { text: it.label, align: "LEFT" }, String(it.unpaired ? `${it.nPre}/${it.nPost}` : it.n), `${f2(it.mPre)}(${f2(it.sdPre)})`, `${f2(it.mPost)}(${f2(it.sdPost)})`,
-      { text: signed(it.diff), bold: isSig(it.primary) }, `${it.primary.statLabel}=${statNum(it.primary)}`, pCell(it.primary.p), `${pCell(sigP(it.primary))}${sigStar(sigP(it.primary))}`, Number.isFinite(it.primary.effect) ? `${it.primary.effectName}=${f2(it.primary.effect)}` : "-",
+      { text: signed(it.diff), bold: isSig(it.primary) }, statCell(it.primary), pCell(it.primary.p), `${pCell(sigP(it.primary))}${sigStar(sigP(it.primary))}`, Number.isFinite(it.primary.effect) ? `${effectNameOf(it.primary)}=${f2(it.primary.effect)}` : "-",
     ]));
     push({
       type: "table", caption: "사전·사후 연속형 수치 변화", unit: "(원점수 기준)", compact: true,
@@ -311,22 +404,20 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     if (overall) rows.push(itemRow(overall, "sub"));
     detailItems.forEach(it => rows.push(itemRow(it, null)));
     if (tot && Number.isFinite(tot.score100)) rows.push([{ text: "세부 문항 전체", align: "LEFT", shade: "total", bold: true }, { text: String(tot.n), shade: "total" }, { text: f2(tot.mean), shade: "total" }, { text: "-", shade: "total" }, { text: f2(tot.score100), shade: "total", bold: true }, { text: f1(tot.top2), shade: "total" }, { text: "-", shade: "total" }]);
-    push({ type: "table", caption: "문항별 만족도", unit: "(단위: 명, 점, %)", columns: [{ weight: 3.2, align: "LEFT" }, { weight: 0.8 }, { weight: 0.9 }, { weight: 1 }, { weight: 1.1 }, { weight: 1.2 }, { weight: 1.2 }], rows, notes: ["주: 문항은 100점 환산 점수가 높은 순으로 정렬, 긍정응답률은 상위 2개 척도, 부정응답률은 하위 2개 척도 응답 비율", A.meta.scoreBasis === "rounded" ? "주: 100점 환산은 표에 적힌 평균(소수 둘째 자리로 반올림한 값)으로 계산했으며, 정렬·수준 판정·성과지표 판정도 이 값을 기준으로 함" : "주: 100점 환산은 반올림 전 평균으로 계산하므로, 표의 평균(소수 둘째 자리)으로 직접 환산한 값과 ±0.1점 안팎 차이가 날 수 있음"] });
+    push({ type: "table", caption: "문항별 만족도", unit: "(단위: 명, 점, %)", columns: [{ weight: 3.2, align: "LEFT" }, { weight: 0.8 }, { weight: 0.9 }, { weight: 1 }, { weight: 1.1 }, { weight: 1.2 }, { weight: 1.2 }], rows, notes: ["주: 문항은 100점 환산 점수가 높은 순으로 정렬, 긍정응답률은 상위 2개 척도, 부정응답률은 하위 2개 척도 응답 비율", tot && Number.isFinite(tot.score100) && !Number.isFinite(tot.mean) && "주: 척도 범위가 다른 문항이 섞여 전체 원점수 평균은 내지 않고(-) 100점 환산 점수로만 합침", A.meta.scoreBasis === "rounded" ? "주: 100점 환산은 표에 적힌 평균(소수 둘째 자리로 반올림한 값)으로 계산했으며, 정렬·수준 판정·성과지표 판정도 이 값을 기준으로 함" : "주: 100점 환산은 반올림 전 평균으로 계산하므로, 표의 평균(소수 둘째 자리)으로 직접 환산한 값과 ±0.1점 안팎 차이가 날 수 있음"].filter(Boolean) });
     if (detailItems.length) push({ type: "figure", caption: "문항별 만족도(100점 환산)", chart: { kind: "hbar", data: detailItems.map(i => ({ label: i.label, value: i.score100 })), opts: { max: 100, refValue: tot?.score100 ?? null, refLabel: "평균", unit: "점", valueFmt: f2 } } });
-    // 분포 (가장 흔한 척도 범위)
-    const rangeKey = it => `${it.min}-${it.max}`;
-    const counts = {}; A.items.forEach(it => { counts[rangeKey(it)] = (counts[rangeKey(it)] || 0) + 1; });
-    const common = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
-    const distItems = [overall, ...detailItems].filter(Boolean).filter(it => rangeKey(it) === common).slice(0, 15);
-    if (distItems.length && distItems[0].max - distItems[0].min <= 6) {
-      push({ type: "figure", caption: "문항별 응답 분포", chart: { kind: "likertDiverging", rows: distItems.map(it => ({ label: it.label, pct: it.freq.pct, n: it.n })), levelLabels: levelLabels(colOf(distItems[0].key), distItems[0].min, distItems[0].max) }, notes: ["단위: %, 가운데 선 기준 왼쪽은 부정, 오른쪽은 긍정 응답"] });
-    }
+    // 분포: 보기가 같은 문항끼리 그림 하나 (가장 흔한 척도 범위만)
+    const distGroups = labelGroups([overall, ...detailItems].filter(Boolean), colOf);
+    distGroups.filter(g => g.min === distGroups[0].min && g.max === distGroups[0].max).forEach((g, _, all) => {
+      const list = g.items.slice(0, 15);
+      push({ type: "figure", caption: `문항별 응답 분포${all.length > 1 && g.name ? `(${g.name}형 보기)` : ""}`, chart: { kind: "likertDiverging", rows: list.map(it => ({ label: reverseTag(it), pct: it.freq.pct, n: it.n })), levelLabels: g.labels }, notes: ["단위: %, 가운데 선 기준 왼쪽은 부정, 오른쪽은 긍정 응답", list.some(it => it.reverse) && REVERSE_FIG_NOTE].filter(Boolean) });
+    });
 
     if (A.nps.length) {
       push(H(2, "추천의향(NPS)"));
       A.nps.forEach(n => {
-        bullets([B(`nps.${n.key}`, 1, `${josa(q(n.label), "의")} 순추천지수(NPS)는 **${signed(n.nps, 1)}점**(추천 ${f1(n.promoters)}%, 중립 ${f1(n.passives)}%, 비추천 ${f1(n.detractors)}%)임`)].map(x => ({ ...x, text: x.text.replace("의의", "의") })));
-        push({ type: "figure", caption: `${n.label} 응답 구성`, chart: { kind: "npsBar", data: n }, widthMm: 150 });
+        bullets([B(`nps.${n.key}`, 1, `${josa(q(n.label + npsTimeTag(n, A.nps)), "의")} 순추천지수(NPS)는 **${signed(n.nps, 1)}점**(추천 ${f1(n.promoters)}%, 중립 ${f1(n.passives)}%, 비추천 ${f1(n.detractors)}%)임`)].map(x => ({ ...x, text: x.text.replace("의의", "의") })));
+        push({ type: "figure", caption: `${n.label}${npsTimeTag(n, A.nps)} 응답 구성`, chart: { kind: "npsBar", data: n }, widthMm: 150 });
       });
     }
     if (A.multi.length) {
@@ -354,8 +445,11 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   const numericCrossUse = (A.numericCross || []).filter(c => c.rows.length);
   if (crossUse.length || numericCrossUse.length) {
     push(H(1, "응답자 특성별 비교"));
+    const omitNote = c => push({ type: "paragraph", style: "note", key: `cross.${c.key}.omit`, text: OMIT_NOTE });
     crossUse.forEach(c => {
       push(H(2, `${c.label}에 따른 비교`));
+      const view = displayCross(c, (m, row) => { const it = A.items.find(x => x.key === row.key); return it ? score100(m, it.min, it.max, A.meta.scoreBasis) : m; });
+      if (view.omitted) return omitNote(c);
       // 문항별 집단 차이는 같은 특성 안에서 여러 문항을 반복 검정하므로 Holm 보정 p(r.pHolm) 기준, 문항 평균(c.total)은 단일 검정이라 원래 p
       const sigRows = c.rows.filter(r => r.test && isSig(r));
       const others = c.rows.filter(r => !sigRows.includes(r));
@@ -363,43 +457,43 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       const cols = [...(c.total ? [{ label: "문항 평균", r: c.total, isTotal: true }] : []), ...shown.map(r => ({ label: r.label, r }))];
       const header = [cellH("구분"), cellH("n"), ...cols.map(cl => cellH(cl.label))];
       const rows = [header];
-      c.groups.forEach((g, gi) => {
-        rows.push([{ text: g.name, bold: true }, String(g.n), ...cols.map(cl => { const st = cl.r.stats[gi]; const v = cl.isTotal ? st?.mean : st?.score100; return Number.isFinite(v) ? f2(v) : "-"; })]);
-      });
-      rows.push([{ text: "검정", bold: true, shade: "total" }, { text: "", shade: "total" }, ...cols.map(cl => ({ text: cl.r.test ? `${cl.r.test.statLabel}=${statNum(cl.r.test)}${sigStar(cl.isTotal ? cl.r.test.p : sigP(cl.r))}` : "-", shade: "total" }))]);
+      view.groups.forEach((g, gi) => rows.push([{ text: g.name, bold: true }, String(g.n), ...cols.map(cl => f2(view.cells(cl.r)[gi].value))]));
+      rows.push([{ text: "검정", bold: true, shade: "total" }, { text: "", shade: "total" }, ...cols.map(cl => ({ text: cl.r.test ? `${statCell(cl.r.test)}${sigStar(cl.isTotal ? cl.r.test.p : sigP(cl.r))}` : "-", shade: "total" }))]);
       push({ type: "table", caption: `${c.label}에 따른 만족도(100점 환산)`, unit: "(단위: 명, 점)", compact: cols.length > 4, columns: [{ weight: 1.4 }, { weight: 0.7 }, ...cols.map(() => ({ weight: 1.2 }))], rows,
-        notes: [`주: 2집단은 Welch t검정, 3집단 이상은 Welch 분산분석(F). * p<.05, ** p<.01, *** p<.001${c.rows.length > shown.length ? ". 나머지 문항은 부록 참조" : ""}`, `유의 표시(*)는 문항끼리 Holm 방법으로 다중비교를 보정한 유의확률 기준임${c.total ? "(문항 평균은 단일 검정이라 보정 전 유의확률 기준)" : ""}`] });
+        notes: [`주: 2집단은 Welch t검정, 3집단 이상은 Welch 분산분석(F). * p<.05, ** p<.01, *** p<.001${c.rows.length > shown.length ? ". 나머지 문항은 부록 참조" : ""}`, `유의 표시(*)는 문항끼리 Holm 방법으로 다중비교를 보정한 유의확률 기준임${c.total ? "(문항 평균은 단일 검정이라 보정 전 유의확률 기준)" : ""}`, ...view.notes(cols.map(cl => cl.r))] });
       const cb2 = [];
       if (c.total?.test) {
-        const st = c.total.stats.filter(s => Number.isFinite(s.mean)).sort((a, b) => b.mean - a.mean);
-        cb2.push(B(`cross.${c.key}.total`, 1, `${c.label}에 따른 문항 평균 점수의 차이는 ${c.total.test.p < 0.05 ? "통계적으로 유의함" : "통계적으로 유의하지 않음"} ${statParen(c.total.test)}${c.total.test.p < 0.05 && st.length >= 2 ? `, ${josa(q(st[0].group), "이")} ${f2(st[0].mean)}점으로 가장 높고 ${josa(q(st.at(-1).group), "이")} ${f2(st.at(-1).mean)}점으로 가장 낮음` : ""}`));
+        const st = view.ranked(c.total);
+        cb2.push(B(`cross.${c.key}.total`, 1, `${c.label}에 따른 문항 평균 점수의 차이는 ${!Number.isFinite(c.total.test.p) ? "검정할 수 없음" : c.total.test.p < 0.05 ? "통계적으로 유의함" : "통계적으로 유의하지 않음"} ${statParen(view.shownTest(c.total.test))}${c.total.test.p < 0.05 && st.length >= 2 ? `, ${josa(q(st[0].group), "이")} ${f2(st[0].value)}점으로 가장 높고 ${josa(q(st.at(-1).group), "이")} ${f2(st.at(-1).value)}점으로 가장 낮음` : ""}`));
       }
       if (sigRows.length) {
-        cb2.push(B(`cross.${c.key}.sig`, 1, `집단 간 유의한 차이가 있는 문항: ${sigRows.map(r => { const st = r.stats.filter(s => Number.isFinite(s.score100)).sort((a, b) => b.score100 - a.score100); return `${q(r.label)}(${st[0]?.group} 최고 ${f2(st[0]?.score100)}점)`; }).join(", ")}`));
+        cb2.push(B(`cross.${c.key}.sig`, 1, `집단 간 유의한 차이가 있는 문항: ${sigRows.map(r => { const st = view.ranked(r); return st.length >= 2 ? `${q(r.label)}(${st[0].group} 최고 ${f2(st[0].value)}점)` : q(r.label); }).join(", ")}`));
       } else cb2.push(B(`cross.${c.key}.nosig`, 1, `모든 문항에서 ${c.label}에 따른 유의한 차이는 확인되지 않음`));
       bullets(cb2);
-      if (sigRows.length) push({ type: "figure", caption: `${c.label}에 따른 차이가 있는 문항`, chart: { kind: "groupedHbar", categories: sigRows.slice(0, 6).map(r => r.label), series: c.groups.map((g, gi) => ({ name: g.name, values: sigRows.slice(0, 6).map(r => r.stats[gi]?.score100) })), opts: { max: 100, valueFmt: f2 } } });
+      if (sigRows.length) push({ type: "figure", caption: `${c.label}에 따른 차이가 있는 문항`, chart: { kind: "groupedHbar", categories: sigRows.slice(0, 6).map(r => r.label), series: view.groups.map((g, gi) => ({ name: g.name, values: sigRows.slice(0, 6).map(r => view.cells(r)[gi].value) })), opts: { max: 100, valueFmt: f2 } } });
     });
     numericCrossUse.forEach(c => {
       push(H(2, `${c.label}에 따른 연속형 수치 비교`));
+      const view = displayCross(c);
+      if (view.omitted) return omitNote({ key: `numeric.${c.key}` });
       const sigRows = c.rows.filter(r => r.test && isSig(r));
       const others = c.rows.filter(r => !sigRows.includes(r));
       const shown = [...sigRows, ...others].slice(0, 5);
       const header = [cellH("구분"), cellH("n"), ...shown.map(r => cellH(r.label))];
       const rows = [header];
-      c.groups.forEach((g, gi) => rows.push([{ text: g.name, bold: true }, String(g.n), ...shown.map(r => Number.isFinite(r.stats[gi]?.mean) ? f2(r.stats[gi].mean) : "-")]));
-      rows.push([{ text: "검정", bold: true, shade: "total" }, { text: "", shade: "total" }, ...shown.map(r => ({ text: r.test ? `${r.test.statLabel}=${statNum(r.test)}${sigStar(sigP(r))}` : "-", shade: "total" }))]);
+      view.groups.forEach((g, gi) => rows.push([{ text: g.name, bold: true }, String(g.n), ...shown.map(r => f2(view.cells(r)[gi].value))]));
+      rows.push([{ text: "검정", bold: true, shade: "total" }, { text: "", shade: "total" }, ...shown.map(r => ({ text: r.test ? `${statCell(r.test)}${sigStar(sigP(r))}` : "-", shade: "total" }))]);
       push({
         type: "table", caption: `${c.label}에 따른 연속형 수치(원점수)`, unit: "(단위: 원점수)", compact: shown.length > 4,
         columns: [{ weight: 1.4 }, { weight: 0.7 }, ...shown.map(() => ({ weight: 1.2 }))], rows,
-        notes: [`주: 연속형 수치는 100점 환산 없이 원점수 평균으로 비교함. 2집단은 Welch t검정, 3집단 이상은 Welch 분산분석을 사용함. * p<.05, ** p<.01, *** p<.001${c.rows.length > shown.length ? ". 나머지 문항은 부록 참고" : ""}`, "유의 표시(*)는 문항끼리 Holm 방법으로 다중비교를 보정한 유의확률 기준임"],
+        notes: [`주: 연속형 수치는 100점 환산 없이 원점수 평균으로 비교함. 2집단은 Welch t검정, 3집단 이상은 Welch 분산분석을 사용함. * p<.05, ** p<.01, *** p<.001${c.rows.length > shown.length ? ". 나머지 문항은 부록 참고" : ""}`, "유의 표시(*)는 문항끼리 Holm 방법으로 다중비교를 보정한 유의확률 기준임", ...view.notes(shown)],
       });
       const summary = sigRows.map(r => {
-        const stat = r.stats.filter(s => Number.isFinite(s.mean)).sort((a, b) => b.mean - a.mean);
-        return stat.length >= 2 ? `${q(r.label)}(${stat[0].group} ${f2(stat[0].mean)} > ${stat.at(-1).group} ${f2(stat.at(-1).mean)})` : q(r.label);
+        const stat = view.ranked(r);
+        return stat.length >= 2 ? `${q(r.label)}(${stat[0].group} ${f2(stat[0].value)} > ${stat.at(-1).group} ${f2(stat.at(-1).value)})` : q(r.label);
       });
       bullets([B(`numeric.cross.${c.key}`, 1, sigRows.length ? `${c.label}에 따라 차이가 확인된 연속형 수치: ${summary.join(", ")}` : `${c.label}에 따른 연속형 수치의 통계적으로 유의한 차이는 확인되지 않음`)]);
-      if (sigRows.length) push({ type: "figure", caption: `${c.label}에 따른 연속형 수치 차이`, chart: { kind: "groupedHbar", categories: sigRows.slice(0, 6).map(r => r.label), series: c.groups.map((g, gi) => ({ name: g.name, values: sigRows.slice(0, 6).map(r => r.stats[gi]?.mean) })), opts: { valueFmt: f2 } }, notes: ["집단별 원점수 평균"] });
+      if (sigRows.length) push({ type: "figure", caption: `${c.label}에 따른 연속형 수치 차이`, chart: { kind: "groupedHbar", categories: sigRows.slice(0, 6).map(r => r.label), series: view.groups.map((g, gi) => ({ name: g.name, values: sigRows.slice(0, 6).map(r => view.cells(r)[gi].value) })), opts: { valueFmt: f2 } }, notes: ["집단별 원점수 평균"] });
     });
   }
 
@@ -435,13 +529,13 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   if (kpiOn) {
     ev.push(B("ev.kpi", 1, `(성과지표) 목표가 설정되고 판정 가능한 ${E.summary.measured}개 지표 중 ${E.summary.achieved}개 달성. 사업의 인과적 효과나 전체 품질을 판정한 결과는 아님`));
     const notA = E.results.filter(r => r.judgment === "미달성");
-    if (notA.length) ev.push(B("ev.kpi.not", 2, `미달성 지표: ${notA.map(r => `${q(r.name)}(${f1(r.rate)}%)`).join(", ")}`));
+    if (notA.length) ev.push(B("ev.kpi.not", 2, `미달성 지표: ${notA.map(r => `${q(r.name)}(${kpiRateText(r, t)})`).join(", ")}`));
     (LM?.goals || []).forEach((g, i) => {
       const rs = E.results.filter(r => r.goalId === g.id);
       if (rs.length) ev.push(B(`ev.goal.${g.id}`, 2, `목표${i + 1} ${q(g.text)}: 연계 지표 ${rs.length}개 중 ${rs.filter(r => r.judgment === "달성").length}개 달성`));
     });
   }
-  if (ALLP) ev.push(B("ev.pp", 1, `(관찰된 변화) 참여 전후 점수가 ${signed(ALLP.diff)}점 변화함. ${ALLP.primary.p < 0.05 ? "통계적으로 유의한 차이가 관찰됨" : "통계적으로 유의한 차이는 확인되지 않음"}. 대조군이 없는 비교만으로 사업의 인과적 효과를 확정할 수 없음`));
+  if (ALLP) ev.push(B("ev.pp", 1, `(관찰된 변화) 참여 전후 점수가 ${signed(ALLP.diff)}점 변화함. ${!Number.isFinite(ALLP.primary.p) ? "검정할 수 없어 통계적 유의성은 판단하지 않음" : ALLP.primary.p < 0.05 ? "통계적으로 유의한 차이가 관찰됨" : "통계적으로 유의한 차이는 확인되지 않음"}. 대조군이 없는 비교만으로 사업의 인과적 효과를 확정할 수 없음`));
   if (overall || tot) {
     const s100 = overall ? overall.score100 : tot.score100;
     ev.push(B("ev.sat", 1, `(만족도) ${overall ? "전반적 만족도" : "만족도"}는 100점 환산 ${f1(s100)}점으로 ${levelWord(s100, t)}임`));
@@ -449,9 +543,13 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   bullets(ev);
 
   push(H(2, "개선 방안"));
-  const imp = [];
+  const imp = [], outlook = overallOutlook(A, E, t);
+  if (overall && outlook.satLow) imp.push(B("imp.overall", 1, `전반적 만족도가 ${f2(outlook.sat)}점(100점 환산)으로 ${levelWord(outlook.sat, t)}에 그쳐, 불만족 원인을 확인하고 운영 전반을 개선할 필요가 있음`));
+  outlook.declined.forEach(i => imp.push(B(`imp.down.${i.pairKey}`, 1, `${q(i.label)}: 사전보다 유의하게 낮아져(${signed(i.diff)}점) 원인 점검과 관련 활동 재검토 필요`)));
+  outlook.droppedNoTest.forEach(i => imp.push(B(`imp.down.${i.pairKey}`, 1, `${q(i.label)}: 응답자 점수가 모두 같은 폭으로 낮아져(${signed(i.diff)}점) 원인 점검 필요`)));
+  if (outlook.allDeclined && !outlook.declined.length) imp.push(B("imp.down.all", 1, `참여 전후 전체 점수가 유의하게 낮아져(${signed(ALLP.diff)}점) 원인 점검 필요`));
   const used = new Set();
-  if (kpiOn) E.results.filter(r => r.judgment === "미달성").forEach(r => imp.push(B(`imp.kpi.${r.id}`, 1, `${q(r.name)} 목표 미달성(달성률 ${f1(r.rate)}%): 원인 분석을 통한 운영 방식 보완 및 차년도 목표 재설정 검토`)));
+  if (kpiOn) E.results.filter(r => r.judgment === "미달성").forEach(r => imp.push(B(`imp.kpi.${r.id}`, 1, `${q(r.name)} 목표 미달성(${Number.isFinite(r.rate) ? `달성률 ${kpiRateText(r, t)}` : kpiRateText(r, t)}): 원인 분석을 통한 운영 방식 보완 및 차년도 목표 재설정 검토`)));
   (A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").forEach(p => { used.add(p.key); imp.push(B(`imp.ipa.${p.key}`, 1, `${q(p.label)}: 전반 만족도와의 관련성이 높으나 만족도(${f1(p.performance)}점)가 상대적으로 낮아 우선 개선 필요`)); });
   detailItems.filter(i => i.score100 < t.level[2] && !used.has(i.key)).forEach(i => imp.push(B(`imp.low.${i.key}`, 1, `${q(i.label)}(${f2(i.score100)}점): 만족도가 낮아 세부 원인 점검 및 개선 필요`)));
   A.text.forEach(tx => [...tx.themes].filter(th => th.negative >= 2).sort((a, b) => b.negative - a.negative).slice(0, 2).forEach(th => {
@@ -459,8 +557,8 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     const qt = tx.themeQuotes?.[th.id]?.[0];
     if (qt) imp.push(B(`imp.text.${tx.key}.${th.id}.q`, 3, `“${qt}”`));
   }));
-  if (P) P.items.filter(i => !isSig(i.primary)).slice(0, 3).forEach(i => imp.push(B(`imp.pp.${i.pairKey}`, 1, `${q(i.label)}: 사전·사후 변화가 유의하지 않아 관련 활동 내용 보강 검토`)));
-  if (!imp.length) imp.push(B("imp.none", 1, "전반적으로 양호한 수준으로, 현행 운영 방식을 유지하고 우수 요소를 타 사업에 확산하는 방안 검토"));
+  if (P) P.items.filter(i => Number.isFinite(sigP(i.primary)) && !isSig(i.primary)).slice(0, 3).forEach(i => imp.push(B(`imp.pp.${i.pairKey}`, 1, `${q(i.label)}: 사전·사후 변화가 유의하지 않아 관련 활동 내용 보강 검토`)));
+  if (!imp.length) imp.push(B("imp.none", 1, !outlook.good ? "이번 분석 기준으로 우선 개선 과제가 뚜렷하게 드러나지 않음. 부정응답과 개별 의견을 함께 살펴 보완할 점을 검토할 필요가 있음" : "전반적으로 양호한 수준으로, 현행 운영 방식을 유지하고 우수 요소를 타 사업에 확산하는 방안 검토"));
   bullets(imp);
 
   if (S.suggestNextTargets === true && kpiOn && E.results.some(r => Number.isFinite(r.targetValue))) {
@@ -473,7 +571,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         if (PCT_LIKE.has(r.metric) || r.unit === "%") next = Math.min(100, next);
         next = Number.isInteger(r.targetValue) ? (r.direction === "down" ? Math.floor(next) : Math.ceil(next)) : Math.round(next * 100) / 100;
       }
-      rows.push([{ text: r.name, align: "LEFT" }, `${fmtKpi(r.targetValue, r.metric)}${r.unit || ""}`, `${fmtKpi(r.actualValue, r.metric)}${Number.isFinite(r.actualValue) ? r.unit || "" : ""}`, r.judgment, { text: Number.isFinite(next) ? `${fmtKpi(next, r.metric)}${r.unit || ""}` : "-", bold: true }]);
+      rows.push([{ text: r.name, align: "LEFT" }, kpiTarget(r), kpiActualValue(r), r.judgment, { text: Number.isFinite(next) ? `${fmtKpi(next, r.metric)}${r.unit || ""}` : "-", bold: true }]);
     });
     push({ type: "table", caption: "차년도 성과지표 목표(안)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }, { weight: 1 }, { weight: 1.2 }], rows, notes: ["주: 달성 지표는 당해 실적의 105%(하향 지표 95%) 수준, 미달성 지표는 당해 목표 유지를 기계적으로 제안한 값으로, 사업 여건을 고려해 조정 필요"] });
   }
@@ -489,26 +587,34 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   if (crossMulti || ppMulti) cau.push(B("c.multi", 1, `${[ppMulti && "사전·사후 문항·영역별 변화", crossMulti && "응답자 특성별 비교"].filter(Boolean).join("와 ")}는 여러 검정을 반복한 결과이므로, 우연히 유의하게 나타날 가능성을 줄이기 위해 본문의 유의성 판단과 * 표시는 Holm 보정 유의확률 기준임${crossMulti ? "(부록에 보정 전 p와 Holm·BH 보정값 함께 제시)" : ""}`));
   if (allCrossUse.some(c => c.rows.some(r => r.smallGroupN) || c.total?.smallGroupN)) cau.push(B("c.smalln", 1, "응답자 특성별 비교 중 일부는 집단 인원이 10명 미만으로 결과를 신중히 해석할 필요가 있음"));
   if (texts.length) cau.push(B("c.text", 1, "주관식 분류는 규칙 기반 자동 분류 결과이므로 원문 검토와 병행 필요"));
-  if (P?.retrospective) cau.push(B("c.retro", 1, "회고식 사전검사 결과는 응답자의 회상에 의존함"));
+  if (P?.retrospective) cau.push(B("c.retro", 1, RETRO_NOTE));
   if (cau.length) { push(H(2, "해석 시 유의사항")); bullets(cau); }
 
   // ───── 부록 ─────
   push({ type: "pageBreak" });
   push(H(1, "[부록] 세부 분석표", { appendix: true }));
-  const commonItems = A.items.filter(it => it.max - it.min <= 6);
-  if (commonItems.length) {
-    const byRange = {};
-    commonItems.forEach(it => { (byRange[`${it.min}-${it.max}`] ||= []).push(it); });
-    Object.values(byRange).forEach(list => {
-      const labels = levelLabels(colOf(list[0].key), list[0].min, list[0].max);
-      push({ type: "table", caption: `문항별 응답 분포(${list[0].min}~${list[0].max}점 척도)`, unit: "(단위: %)", compact: true,
+  const appGroups = labelGroups(A.items, colOf);
+  appGroups.forEach(g => {
+    const sameRange = appGroups.filter(x => x.min === g.min && x.max === g.max).length > 1;
+    // 역채점 문항은 점수 순서와 보기 순서가 반대라 머리글을 뒤집은 표로 따로 실음
+    [false, true].forEach(rev => {
+      const list = g.items.filter(it => !!it.reverse === rev);
+      if (!list.length) return;
+      const labels = rev ? [...g.labels].reverse() : g.labels;
+      push({ type: "table", caption: `문항별 응답 분포(${[`${g.min}~${g.max}점 척도`, sameRange && g.name && `${g.name}형 보기`, rev && "역채점 문항"].filter(Boolean).join(", ")})`, unit: "(단위: %)", compact: true,
         columns: [{ weight: 2.8, align: "LEFT" }, { weight: 0.7 }, ...labels.map(() => ({ weight: 1 })), { weight: 0.9 }],
-        rows: [[cellH("문항"), cellH("n"), ...labels.map(l => cellH(l)), cellH("평균")], ...list.map(it => [{ text: it.label, align: "LEFT" }, String(it.n), ...it.freq.pct.map(p => f1(p)), f2(it.mean)])] });
+        rows: [[cellH("문항"), cellH("n"), ...labels.map(l => cellH(l)), cellH("평균")], ...list.map(it => [{ text: it.label, align: "LEFT" }, String(it.n), ...it.freq.pct.map(p => f1(p)), f2(it.mean)])],
+        ...(rev ? { notes: ["주: 부정형으로 물은 문항이라 점수를 뒤집어 계산함(역채점). 왼쪽 보기일수록 낮은 점수이며, 평균은 뒤집은 뒤의 점수임"] } : {}) });
     });
-  }
+  });
+  const ciRows = [...A.items.filter(it => ciText(it.top2Ci)).map(it => [{ text: it.label, align: "LEFT" }, String(it.n), "긍정응답률(%)", f1(it.top2), ciText(it.top2Ci, f1)]),
+    ...A.nps.filter(x => ciText(x.npsCi)).map(x => [{ text: `${x.label}${npsTimeTag(x, A.nps)}`, align: "LEFT" }, String(x.n), "NPS(점)", signed(x.nps, 1), `[${x.npsCi.map(v => signed(v, 1)).join(", ")}]`])];
+  if (ciRows.length) push({ type: "table", caption: "긍정응답률·NPS의 표본 오차 범위", compact: true, columns: [{ weight: 3, align: "LEFT" }, { weight: 0.7 }, { weight: 1.3 }, { weight: 1 }, { weight: 1.6 }],
+    rows: [["문항", "n", "지표", "결과", "95% 신뢰구간"].map(cellH), ...ciRows],
+    notes: ["주: 긍정응답률은 Wilson 방법, NPS는 조정 Wald 방법으로 계산함. 응답자가 전체 참여자에서 고르게 뽑혔다고 볼 때의 오차 범위이며, 응답하지 않은 사람의 영향은 반영하지 않음"] });
   if (crossUse.length) {
     const rows = [["특성", "문항", "검정", "통계량", "p", "보정 p(Holm)", "보정 p(BH)", "효과크기"].map(cellH)];
-    crossUse.forEach(c => c.rows.forEach((r, i) => rows.push([i === 0 ? { text: c.label, rowSpan: c.rows.length, bold: true } : null, { text: `${r.label}${r.smallGroupN ? " †" : ""}`, align: "LEFT" }, r.test?.name || "-", r.test ? statNum(r.test) : "-", r.test ? pText(r.test.p).replace(/^p=?/, "") : "-", Number.isFinite(r.pHolm) ? pText(r.pHolm).replace(/^p=?/, "") : "-", Number.isFinite(r.pBH) ? pText(r.pBH).replace(/^p=?/, "") : "-", r.test && Number.isFinite(r.test.effect) ? `${r.test.effectName}=${f2(r.test.effect)}` : "-"].filter(x => x !== null))));
+    crossUse.forEach(c => c.rows.forEach((r, i) => rows.push([i === 0 ? { text: c.label, rowSpan: c.rows.length, bold: true } : null, { text: `${r.label}${r.smallGroupN ? " †" : ""}`, align: "LEFT" }, r.test?.name || "-", r.test ? statNum(r.test) : "-", r.test ? pText(r.test.p).replace(/^p=?/, "") : "-", Number.isFinite(r.pHolm) ? pText(r.pHolm).replace(/^p=?/, "") : "-", Number.isFinite(r.pBH) ? pText(r.pBH).replace(/^p=?/, "") : "-", r.test && Number.isFinite(r.test.effect) ? `${effectNameOf(r.test)}=${f2(r.test.effect)}` : "-"].filter(x => x !== null))));
     push({ type: "table", caption: "응답자 특성별 차이 검정 전체 결과", compact: true, columns: [{ weight: 1.2 }, { weight: 2.4, align: "LEFT" }, { weight: 1.1 }, { weight: 0.9 }, { weight: 0.8 }, { weight: 0.9 }, { weight: 0.9 }, { weight: 1 }], rows,
       notes: crossUse.some(c => c.rows.some(r => r.smallGroupN)) ? ["† 집단 인원 10명 미만 포함(신중히 해석)"] : undefined });
   }
@@ -517,7 +623,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     numericCrossUse.forEach(c => c.rows.forEach((r, i) => rows.push([
       i === 0 ? { text: c.label, rowSpan: c.rows.length, bold: true } : null,
       { text: `${r.label}${r.smallGroupN ? " †" : ""}`, align: "LEFT" }, r.test?.name || "-", r.test ? statNum(r.test) : "-", r.test ? pText(r.test.p).replace(/^p=?/, "") : "-",
-      Number.isFinite(r.pHolm) ? pText(r.pHolm).replace(/^p=?/, "") : "-", Number.isFinite(r.pBH) ? pText(r.pBH).replace(/^p=?/, "") : "-", r.test && Number.isFinite(r.test.effect) ? `${r.test.effectName}=${f2(r.test.effect)}` : "-",
+      Number.isFinite(r.pHolm) ? pText(r.pHolm).replace(/^p=?/, "") : "-", Number.isFinite(r.pBH) ? pText(r.pBH).replace(/^p=?/, "") : "-", r.test && Number.isFinite(r.test.effect) ? `${effectNameOf(r.test)}=${f2(r.test.effect)}` : "-",
     ].filter(x => x !== null))));
     push({ type: "table", caption: "응답자 특성별 연속형 수치 차이 검정 전체 결과", unit: "(원점수 기준)", compact: true, columns: [{ weight: 1.2 }, { weight: 2.4, align: "LEFT" }, { weight: 1.1 }, { weight: 0.9 }, { weight: 0.8 }, { weight: 0.9 }, { weight: 0.9 }, { weight: 1 }], rows,
       notes: numericCrossUse.some(c => c.rows.some(r => r.smallGroupN)) ? ["† 집단 인원 10명 미만 포함(신중히 해석)"] : undefined });
@@ -541,7 +647,8 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     ["긍정응답률(Top2)", "상위 2개 척도 응답 수 ÷ 유효 응답 수 × 100"],
     ["순추천지수(NPS)", "추천(9~10점) 비율 - 비추천(0~6점) 비율"],
     ["달성률", "실적 ÷ 목표 × 100 (하향 지표: {1 - (실적 - 목표) ÷ |목표|} × 100)"],
-    ["효과크기 d", "평균 차이 ÷ 표준편차 (0.2 작음, 0.5 중간, 0.8 큼)"],
+    ["효과크기 d·g", "평균 차이 ÷ 표준편차 (0.2 작음, 0.5 중간, 0.8 큼)"],
+    ["순위이연 r", "(오른 순위합 - 내린 순위합) ÷ 전체 순위합 (0.1 작음, 0.3 중간, 0.5 큼, Wilcoxon 검정에 사용)"],
     ["수준 구분(100점 환산)", `${t.level[0]}점 이상 매우 높음, ${t.level[1]}점 이상 높음, ${t.level[2]}점 이상 보통 이상, ${t.level[3]}점 이상 보통, 그 미만 낮음`],
     ["Cronbach α", "0.9 이상 매우 우수, 0.8 이상 양호, 0.7 이상 수용 가능, 0.6 미만 낮음"],
   ] });

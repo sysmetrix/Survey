@@ -11,7 +11,9 @@ export function decodeText(bytes) {
   catch { return new TextDecoder("euc-kr").decode(u8); }
 }
 
-const HEADER_HINT = /타임스탬프|timestamp|응답\s*일시|제출\s*일시|번호|성별|학년|no\.?$/i;
+// 칸 전체가 헤더 낱말일 때만 인정 — 주관식 응답 속 "학년별로…", "전화번호…" 때문에 응답 행을 헤더로 고르지 않도록
+const HEADER_HINT = /^(타임스탬프|timestamp|응답\s*일시|제출\s*일시|((응답자|참여자|접수|고유|관리|식별)\s*)?번호|학번|순번|연번|성별|학년|no\.?|id)$/i;
+const isHeaderHint = v => HEADER_HINT.test(String(v ?? "").trim().replace(/^(Q|문항|문)?\s*\d+\s*[.)]\s*/i, "").replace(/\s*(\*|[([][^)\]]*[)\]])\s*$/, ""));
 
 /** 제목·안내 행을 건너뛰고 헤더 행 찾기 (앞 10행 중 비어있지 않은 문자열이 가장 많은 행) */
 export function findHeaderRow(matrix) {
@@ -22,7 +24,7 @@ export function findHeaderRow(matrix) {
     const filled = row.filter(v => !isBlank(v));
     const strings = filled.filter(v => typeof v === "string" && !/^\d+(\.\d+)?$/.test(v.trim())).length;
     let score = strings * 2 + filled.length;
-    if (row.some(v => HEADER_HINT.test(String(v ?? "")))) score += 5;
+    if (row.some(isHeaderHint)) score += 5;
     // 다음 행이 채워져 있어야 헤더
     const next = matrix[i + 1] || [];
     if (next.filter(v => !isBlank(v)).length < Math.max(1, filled.length * 0.3)) score -= 10;

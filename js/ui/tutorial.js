@@ -184,7 +184,7 @@ export function stopGuide(completed = false) {
 /** 화면이 다시 그려지면 강조 표시가 지워지므로 곧바로 다시 표시 */
 export function syncGuide() { if (active) { shown = -1; showStep(); } }
 
-/** 첫 접속 안내 띠(상단바 바로 아래·가운데) — js/ui/update-banner.js 와 같은 자리·모양, 아이콘에 은은한 펄스로 눈에 띄게 함 */
+/** 첫 접속 안내 띠(왼쪽 아래, 첫 화면에서만) — js/ui/update-banner.js 와 같은 모양, 아이콘에 은은한 펄스로 눈에 띄게 함 */
 function ensureOfferUi() {
   if (document.getElementById("guideOffer")) return;
   const el = document.createElement("div");
@@ -200,6 +200,7 @@ function ensureOfferUi() {
   const closeOffer = () => { el.hidden = true; clearTimeout(el._closeTimer); clearInterval(el._timerInt); };
   el.querySelector(".guide-now").addEventListener("click", () => { closeOffer(); startGuide(); });
   el.querySelector(".guide-later").addEventListener("click", closeOffer);
+  window.addEventListener("hashchange", closeOffer); // 다른 화면으로 옮기면 그 화면 내용을 가리지 않게 닫음(설정에서 언제든 다시 볼 수 있음)
   el.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); closeOffer(); } });
   const top = document.querySelector(".topbar");
   if (top) top.after(el); else document.body.append(el);
@@ -225,7 +226,12 @@ function showOffer() {
   clearInterval(el._timerInt);
   el._timerInt = setInterval(paint, 250);
   clearTimeout(el._closeTimer);
-  el._closeTimer = setTimeout(() => { el.hidden = true; clearInterval(el._timerInt); }, OFFER_MS);
+  // 읽거나 누르려는 중(마우스·키보드가 위에 있음)이면 닫지 않고 손을 뗄 때까지 기다림
+  const tryClose = () => {
+    if (!el.hidden && el.matches(":hover, :focus-within")) { el._closeTimer = setTimeout(tryClose, 1000); return; }
+    el.hidden = true; clearInterval(el._timerInt);
+  };
+  el._closeTimer = setTimeout(tryClose, OFFER_MS);
 }
 
 /** 처음 방문이어도 곧바로 가이드를 틀지 않고, 볼지 말지 직접 고르게 안내만 띄움 */
@@ -236,10 +242,12 @@ export function offerFirstRun() {
   setTimeout(showOfferWhenClear, 550);
 }
 
+const onLoadView = () => /^(#\/?(load)?)?$/.test(location.hash.split("?")[0]);
+
 /** 처음 파일을 불러오면 "N개 시트 인식" 토스트가 이 안내 띠와 같은 자리(가운데·바닥)에 함께 뜬다 —
     둘 다 fixed 라 서로 밀어내지 않으므로, 토스트가 떠 있는 동안은 기다렸다가 보여준다(최대 4초, 그 뒤엔 포기하고 띄움). */
 function showOfferWhenClear(waited = 0) {
   const toastShowing = document.getElementById("toast")?.classList.contains("show");
   if (toastShowing && waited < 4000) { setTimeout(() => showOfferWhenClear(waited + 200), 200); return; }
-  showOffer();
+  if (onLoadView()) showOffer(); // 기다리는 사이 다른 화면으로 옮겼으면 띄우지 않음
 }

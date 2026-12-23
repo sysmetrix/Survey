@@ -3,11 +3,11 @@
 const DIGIT_BATCHIM = { 0: true, 1: true, 2: false, 3: true, 4: false, 5: false, 6: true, 7: true, 8: true, 9: false };
 const DIGIT_RIEUL = { 1: true, 7: true, 8: true };
 
-/** 조사가 붙을 기준 문자 (끝의 괄호·따옴표 제거) */
+/** 조사가 붙을 기준 문자 (끝의 괄호·따옴표·문장부호 제거) */
 function baseTail(word) {
   let w = String(word ?? "").trim();
-  for (let k = 0; k < 3; k++) {
-    const s = w.replace(/\s*[(\[][^)\]]*[)\]]\s*$/, "").replace(/['"’”」』>》]+$/, "");
+  for (let k = 0; k < 6; k++) {
+    const s = w.replace(/\s*[(\[][^)\]]*[)\]]\s*$/, "").replace(/[\s'"‘’“”」』>》.,!?…·~:;]+$/, "");
     if (s === w) break;
     w = s;
   }

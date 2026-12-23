@@ -344,7 +344,7 @@ export function render() {
   <section class="card setup-overview">
     <div class="page-head">
       <div><h1>데이터 설정</h1><p class="muted">자동 판별 결과를 확인하고 필요한 부분만 고치세요. 변경 사항은 분석·보고서에 바로 반영됩니다.</p></div>
-      <div class="row gap"><button class="btn" data-act="goto" data-to="business">다음: 성과지표(선택) →</button><button class="btn ghost" data-act="goto" data-to="dash">건너뛰고 분석 결과 보기</button></div>
+      <div class="row gap wrap"><button class="btn primary" data-act="goto" data-to="business">다음: 성과지표(선택)${icon("right", 16)}</button><button class="btn ghost" data-act="goto" data-to="dash">건너뛰고 분석 결과 보기</button></div>
     </div>
     <div class="facts">
       <div><span>파일</span><b>${esc(state.dataset.fileName)}</b></div>
@@ -363,8 +363,6 @@ export function render() {
     </div>
   </section>` : ""}
 
-  ${supportPanel}
-
   ${cb.design === "prepost-sheets" ? `
   <section class="card prepost-link-card">
     <div class="prepost-link-head"><div><span class="eyebrow">사전·사후 연결</span><h2>두 시트에서 같은 응답자를 찾습니다</h2><p>사전·사후 시트에 공통으로 있는 ID 열을 고르세요. 이름·전화번호 원문은 저장하지 않고, 연결에 필요한 값만 이 브라우저에서 비교합니다.</p></div><span class="badge ${cb.pairing.idKeys.every(Boolean) ? "ok" : "warn"}">${cb.pairing.idKeys.every(Boolean) ? "ID 열 선택됨" : "ID 열 선택 필요"}</span></div>
@@ -378,7 +376,8 @@ export function render() {
       <div><span>사후만 응답</span><b>${m.postOnly.length}명</b></div>
       <div><span>중복 ID</span><b>${m.dupPre + m.dupPost}건</b></div>
     </div>
-    <p class="small muted">매칭 기준: ${esc(m.keyDesc)} (공백·하이픈·대소문자 차이는 자동 무시)</p>
+    <p class="small muted">매칭 기준: ${esc(m.keyDesc)} (공백·대소문자·전각 차이는 자동으로 맞추고, 1-11과 11-1처럼 기호 위치가 다르면 다른 사람으로 봅니다)</p>
+    ${attritionHtml(r.analysis?.prepost?.attrition)}
     ${m.candidates.length ? `<h3>확인이 필요한 유사 ID (${m.candidates.length}건)</h3><table class="tbl"><tr><th>사전 행</th><th>사후 행</th><th>이유</th><th></th></tr>${m.candidates.slice(0, 30).map(cd => `<tr><td>${cd.pre + 1}</td><td>${cd.post + 1}</td><td>${esc(cd.reason)}</td><td><button class="btn sm" data-act="confirm-match" data-pre="${cd.pre}" data-post="${cd.post}">같은 사람</button></td></tr>`).join("")}</table>` : ""}` : ""}
   </section>` : ""}
 
@@ -388,8 +387,18 @@ export function render() {
     <datalist id="domainList">${cb.domains.map(d => `<option value="${esc(d.name)}">`).join("")}</datalist>
     <div class="setup-mode-tabs" role="tablist" aria-label="문항 설정 방식"><button class="setup-mode-tab${mappingMode === "quick" ? " on" : ""}" role="tab" aria-selected="${mappingMode === "quick"}" data-act="setup-mode" data-mode="quick">빠른 설정</button><button class="setup-mode-tab${mappingMode === "table" ? " on" : ""}" role="tab" aria-selected="${mappingMode === "table"}" data-act="setup-mode" data-mode="table">전체 표 편집</button><button class="setup-mode-tab${mappingMode === "map" ? " on" : ""}" role="tab" aria-selected="${mappingMode === "map"}" data-act="setup-mode" data-mode="map">분석 연결 보기</button></div>
     ${mappingMode === "map" ? `${questionMap}${columnWorkspace}` : mappingMode === "table" ? tableWorkspace : `<section class="setup-workspace" aria-label="빠른 설정"><div class="setup-workspace-note"><div><b>빠른 설정</b><span>왼쪽에서 문항을 고르고, 오른쪽에서 필요한 설정을 모두 확인·수정하세요. 확인이 필요한 문항부터 먼저 보입니다.</span></div><span class="badge ${visibleColumns.filter(needsReview).length ? "warn" : "ok"}">${visibleColumns.filter(needsReview).length ? `확인 필요 ${visibleColumns.filter(needsReview).length}개` : "모두 확인됨"}</span></div>${columnWorkspace}</section>`}
-    <div class="row end gap"><button class="btn" data-act="goto" data-to="business">다음: 성과지표(선택) →</button></div>
-  </section>`;
+  </section>
+
+  ${supportPanel}
+  <div class="row end gap"><button class="btn primary" data-act="goto" data-to="business">다음: 성과지표(선택)${icon("right", 16)}</button></div>`;
+}
+
+/** 사전만 응답한 사람과 끝까지 응답한 사람의 시작 점수 비교 — 차이가 크면 변화 결과를 전체 참여자로 넓혀 말하기 어렵다 */
+export function attritionHtml(a) {
+  if (!a || !Number.isFinite(a.diff)) return "";
+  const differs = a.p < 0.05 || Math.abs(a.effect) >= 0.5;
+  const base = `연결된 ${a.nMatched}명의 사전 평균은 ${a.meanMatched.toFixed(2)}점, 사전만 응답한 ${a.nPreOnly}명은 ${a.meanPreOnly.toFixed(2)}점입니다.`;
+  return `<p class="small ${differs ? "" : "muted"}">${differs ? `${levelBadge("warn")} ` : ""}${base} ${differs ? "시작 점수가 달라, 변화 결과를 전체 참여자의 변화로 넓혀 말할 때 주의하세요." : "시작 점수 차이가 크지 않습니다."}</p>`;
 }
 
 const colByKey = key => state.codebook.columns.find(x => x.key === key);

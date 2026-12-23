@@ -6,9 +6,24 @@ import { esc, toast, option } from "../util.js";
 import { refresh, prevView, viewLabel, go } from "../router.js";
 import { icon } from "../icons.js";
 import { ORG_EXAMPLE, AUTHOR_EXAMPLE } from "../examples.js";
+import { FEATURE_BUNDLES, enabledBundles, saveBundle } from "../../admin/local-features.js";
+import { applyLocalFeatures } from "../../admin/flags-client.js";
+import { CLOUD_ENABLED } from "../../auth/api.js";
 import { currentUser, logout as signOut } from "../../auth/session.js";
 
 const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" };
+
+function featureCard() {
+  if (CLOUD_ENABLED) return ""; // 서버가 있으면 관리자 화면의 기능 플래그가 기준
+  const on = enabledBundles();
+  return `<section class="card" id="features"><h2>추가 기능</h2>
+      <p class="small muted">필요한 것만 켜세요. 끄더라도 입력한 내용은 지워지지 않습니다. ‘시험 중’은 기능은 동작하지만 현장 사용성 확인이 끝나지 않았다는 뜻입니다.</p>
+      <div class="flag-list">${FEATURE_BUNDLES.map(b => `<div class="flag-row"><div class="row between" style="align-items:flex-start;flex-wrap:nowrap">
+        <div><b id="feat-${b.id}">${esc(b.title)}</b>${b.preview ? ' <span class="badge muted">시험 중</span>' : ""}<p class="small muted flag-desc" id="feat-${b.id}-d">${esc(b.desc)}${b.needs ? " (카드형 설정이 함께 켜집니다)" : ""}</p></div>
+        <label class="switch"><input type="checkbox" ${on.includes(b.id) ? "checked" : ""} data-change="local-feature" data-id="${b.id}" aria-labelledby="feat-${b.id}" aria-describedby="feat-${b.id}-d"><span class="track"><span class="thumb"></span></span></label>
+      </div></div>`).join("")}</div>
+    </section>`;
+}
 
 export function render() {
   const st = cache.storage;
@@ -55,6 +70,7 @@ export function render() {
     </section>
     </div>
     <div class="settings-col">
+    ${featureCard()}
     ${scoreBasisPanel(state.results?.analysis?.items || [], { compact: false })}
     <section class="card refresh-card"><h2>앱 파일 새로고침</h2>
       <p>화면이 이전 버전으로 보이거나 업데이트가 적용되지 않을 때 사용하세요.</p>
@@ -68,6 +84,11 @@ export function render() {
 export const actions = {
   ...scoreBasisActions,
   logout: async () => { await signOut(); toast("로그아웃했습니다", "info"); go("login"); },
+  "local-feature": el => {
+    const ok = saveBundle(el.dataset.id, el.checked);
+    applyLocalFeatures(); invalidate();
+    toast(ok ? (el.checked ? "기능을 켰습니다" : "기능을 껐습니다") : "브라우저 저장소를 쓸 수 없어 설정을 저장하지 못했습니다", ok ? "ok" : "bad"); refresh();
+  },
   "local-org": el => { state.settings.orgName = el.value.trim(); persistSettings(); invalidate(); toast("기관·부서명을 저장했습니다", "ok"); refresh(); },
   "local-author": el => { state.settings.author = el.value.trim(); persistSettings(); invalidate(); toast("담당자명을 저장했습니다", "ok"); refresh(); },
   "local-theme": el => { const v = el.dataset.value ?? el.value; setTheme(v); toast(`화면 테마: ${THEME_LABEL[v]}`); refresh(); },

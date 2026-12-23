@@ -2,6 +2,7 @@
 //   → 어두운 화면·툴팁 → 발표 모드(키보드·개요·노트·PDF) → 모바일 폭 → PWA(서비스워커·오프라인)
 // 사전 조건: python -m http.server 8000 (저장소 루트)
 // 사용: node tools/browser-e2e.mjs [샘플파일명]
+//   E2E_PART=core|present|pwa|guided 로 한 구간만 실행(구간끼리 독립). 여러 구간을 동시에 돌릴 때는 E2E_CDP_PORT 를 서로 다르게 준다.
 import { spawn, execFile } from "node:child_process";
 import { mkdir, writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -87,6 +88,9 @@ const press = async code => {
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 };
 const results = [];
+const PARTS = ["core", "present", "pwa", "guided"], ONLY = process.env.E2E_PART || "";
+if (ONLY && !PARTS.includes(ONLY)) { ws.close(); await killBrowserTree(); throw new Error(`E2E_PART 는 ${PARTS.join("·")} 중 하나`); }
+const part = name => !ONLY || ONLY === name;
 
 try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
@@ -101,6 +105,8 @@ try {
   await evaluate(`document.querySelector('[data-file="${SAMPLE}"]').click()`);
   await waitFor(`location.hash === '#/setup' && !!document.querySelector('.setup-workspace .column-workspace')`);
   await shot("2-setup");
+
+  if (part("core")) {
   // 같은 화면 안에서 설정 방식을 바꾸거나 문항을 선택해도 본문이 맨 위로 튀면 안 된다.
   const setupScrollBefore = await evaluate(`(() => {
     const max = document.documentElement.scrollHeight - innerHeight;
@@ -242,6 +248,9 @@ try {
   await writeFile(out, Buffer.from(b64, "base64"));
   results.push(`화면 5종 캡처, 문장 편집=${edited}, 브라우저 HWPX ${Math.round(b64.length * 0.75 / 1024)}KB (${((Date.now() - t0) / 1000).toFixed(1)}s) → ${out}`);
 
+  }
+
+  if (part("present")) {
   // 어두운 화면: 테마 버튼(시스템 → 밝게 → 어둡게)
   await evaluate(`document.getElementById('themeBtn').click()`);
   await evaluate(`document.getElementById('themeBtn').click()`);
@@ -330,6 +339,9 @@ try {
   if (overflow > 1) throw new Error(`모바일 폭에서 가로 스크롤 ${overflow}px`);
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
 
+  }
+
+  if (part("pwa")) {
   // PWA: 매니페스트·서비스워커·오프라인 동작
   const pwa = await evaluate(`(async () => {
     const m = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
@@ -353,12 +365,15 @@ try {
   offlinePhase = false;
   results.push(`PWA: 아이콘 ${pwa.icons}개, 서비스워커 활성=${pwa.active}, 사전 캐시 ${pwa.n}개(${pwa.shell}), 오프라인 새로고침 후 샘플 분석 OK`);
 
-  // 로컬 테스트 프로필에서만 UI 역할을 주입한다. 실제 인증·서버 쓰기는 수행하지 않는다.
-  await evaluate(`(async () => {
-    const session = await import('./js/auth/session.js'); session.clearSession();
-    localStorage.setItem('survey-v5-session',JSON.stringify({access_token:'local-ui-test',expires_at:Date.now()+3600000,role:'admin',user:{id:'local-ui-test'}}));
-    location.hash='#/business';
-  })()`, true);
+  }
+
+  if (part("guided")) {
+  // 일반 이용자가 로컬 설정에서 직접 켜는 경로 그대로 검증한다(측정도구 묶음 → 카드형 설정이 함께 켜짐).
+  await evaluate(`location.hash='#/settings'`);
+  await waitFor(`!!document.querySelector('[data-change="local-feature"][data-id="measurement"]')`);
+  await evaluate(`document.querySelector('[data-change="local-feature"][data-id="measurement"]').click()`);
+  await waitFor(`document.querySelector('[data-change="local-feature"][data-id="guided"]').checked`);
+  await evaluate(`location.hash='#/business'`);
   await waitFor(`!!document.querySelector('[data-change="kpi-purpose"]')`);
   await evaluate(`document.querySelector('[data-change="kpi-purpose"][data-id="change"]').click()`);
   await evaluate(`document.querySelector('[data-act="kpi-quick"][data-id="diff"]').click()`);
@@ -390,9 +405,11 @@ try {
   await shot('11-login-closed');
   results.push('간편 KPI: 목적 필터·목표 미설정·명시적 문항 선택·개선 과제·모바일 캡처 OK / 로그아웃 뒤 관리자 경로 차단(로그인 종료 안내) OK '+JSON.stringify(guided));
 
+  }
+
   console.log(results.map(r => `OK ${r}`).join("\n"));
 } catch (e) {
-  await shot("error").catch(() => {});
+  await shot(`error${ONLY && `-${ONLY}`}`).catch(() => {});
   if (results.length) console.log(results.map(r => `OK ${r}`).join("\n"));
   console.error("E2E 실패:", e.message);
   process.exitCode = 1;

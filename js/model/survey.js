@@ -55,10 +55,10 @@ export function buildSurvey(dataset, codebook, opts = {}) {
   const scales = scaleColumns(codebook).filter(c => design !== "prepost-sheets" || c.sheet === baseSheet);
   const pairs = pairsOf(codebook).map(p => ({ ...p, preValues: values(p.pre), postValues: values(p.post) }));
 
-  // 불성실 응답(모든 척도 문항 동일값, 3문항 이상 응답)
+  // 불성실 응답(모든 척도 문항 동일값, 3문항 이상 응답) — 응답자가 실제로 고른 값(역채점 전) 기준
   const straightLiners = [];
   if (scales.length >= 3) {
-    const mats = scales.map(c => values(c.key));
+    const mats = scales.map(c => column(c.key).raw);
     for (let i = 0; i < n; i++) {
       const v = mats.map(m => m[i]).filter(x => x !== null);
       if (v.length >= 3 && new Set(v).size === 1) straightLiners.push(keep[i]);

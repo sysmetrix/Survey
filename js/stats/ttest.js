@@ -3,7 +3,10 @@ import { mean, variance } from "./descriptive.js";
 import { pt2, qt } from "./distributions.js";
 import { dCiIndependent, dzCiPaired } from "./effectsize.js";
 
-/** Welch 독립표본 t (x − y). 분산이 0(퇴화)이면 null 대신 판정 가능한 결과를 반환(대응표본 t와 동일 원칙) */
+/** 분산이 0이면 t·p 를 정의할 수 없음 — 평균은 돌려주되 p=NaN 과 이 사유(untestable)를 함께 남긴다 */
+export const ZERO_VARIANCE = "검정 불가(분산 0)";
+
+/** Welch 독립표본 t (x − y). 분산이 0이면 p=NaN, untestable=사유 */
 export function welchT(x, y) {
   const n1 = x.length, n2 = y.length;
   if (n1 < 2 || n2 < 2) return null;
@@ -11,7 +14,7 @@ export function welchT(x, y) {
   const se2 = v1 / n1 + v2 / n2;
   const diff = m1 - m2;
   if (!(se2 > 0)) {
-    return { test: "Welch t", t: NaN, df: n1 + n2 - 2, p: diff === 0 ? 1 : 0, n1, n2, m1, m2, sd1: 0, sd2: 0, diff, ci: [diff, diff], d: NaN, g: NaN, dCi: [NaN, NaN], gCi: [NaN, NaN] };
+    return { test: "Welch t", t: NaN, df: n1 + n2 - 2, p: NaN, untestable: ZERO_VARIANCE, n1, n2, m1, m2, sd1: 0, sd2: 0, diff, ci: [NaN, NaN], d: NaN, g: NaN, dCi: [NaN, NaN], gCi: [NaN, NaN] };
   }
   const se = Math.sqrt(se2);
   const t = diff / se;
@@ -43,7 +46,7 @@ export function pairedT(pre, post) {
   const md = mean(D), vd = variance(D);
   const sdPre = Math.sqrt(variance(A)), sdPost = Math.sqrt(variance(B));
   if (!(vd > 0)) {
-    return { test: "대응표본 t", n, mPre: mean(A), mPost: mean(B), sdPre, sdPost, diff: md, sdDiff: 0, t: NaN, df: n - 1, p: md === 0 ? 1 : 0, ci: [md, md], dz: NaN, dzCi: [NaN, NaN], dav: sdPre + sdPost > 0 ? md / ((sdPre + sdPost) / 2) : NaN, diffs: D };
+    return { test: "대응표본 t", n, mPre: mean(A), mPost: mean(B), sdPre, sdPost, diff: md, sdDiff: 0, t: NaN, df: n - 1, p: NaN, untestable: ZERO_VARIANCE, ci: [NaN, NaN], dz: NaN, dzCi: [NaN, NaN], dav: sdPre + sdPost > 0 ? md / ((sdPre + sdPost) / 2) : NaN, diffs: D };
   }
   const se = Math.sqrt(vd / n), t = md / se, df = n - 1, tc = qt(0.975, df);
   const sAv = (sdPre + sdPost) / 2;
@@ -54,12 +57,12 @@ export function pairedT(pre, post) {
   };
 }
 
-/** 단일표본 t. 분산이 0(퇴화)이면 null 대신 판정 가능한 결과를 반환(대응표본 t와 동일 원칙) */
+/** 단일표본 t. 분산이 0이면 p=NaN, untestable=사유 */
 export function oneSampleT(x, mu = 0) {
   const n = x.length;
   if (n < 2) return null;
   const m = mean(x), v = variance(x);
-  if (!(v > 0)) return { test: "단일표본 t", n, mean: m, t: NaN, df: n - 1, p: m === mu ? 1 : 0, ci: [m, m], d: NaN };
+  if (!(v > 0)) return { test: "단일표본 t", n, mean: m, t: NaN, df: n - 1, p: NaN, untestable: ZERO_VARIANCE, ci: [NaN, NaN], d: NaN };
   const se = Math.sqrt(v / n), t = (m - mu) / se, df = n - 1, tc = qt(0.975, df);
   return { test: "단일표본 t", n, mean: m, t, df, p: pt2(t, df), ci: [m - tc * se, m + tc * se], d: (m - mu) / Math.sqrt(v) };
 }

@@ -99,9 +99,9 @@ export function render() {
     </div>
   </div>
   ${state.codebook ? `<section class="card save-version">
-    <h3 class="flush">지금 상태를 버전으로 저장</h3>
+    <h2 class="flush">지금 상태를 버전으로 저장</h2>
     <div class="row gap wrap">
-      <input class="in grow" id="versionLabel" maxlength="80" placeholder="버전 이름 (예: 1차 검토 반영, 결재 올린 본)">
+      <input class="in grow" id="versionLabel" maxlength="80" aria-label="버전 이름" placeholder="버전 이름 (예: 1차 검토 반영, 결재 올린 본)">
       <label class="check"><input type="checkbox" id="versionData" data-change="hist-data-toggle"> 원자료도 암호화해 보관</label>
       <input class="in" id="versionPass" type="password" autocomplete="new-password" minlength="${MIN_PASSPHRASE}" placeholder="비밀번호 ${MIN_PASSPHRASE}자 이상" hidden>
       <button class="btn primary" data-act="hist-save">${icon("check", 16)}버전 저장</button>
@@ -118,7 +118,7 @@ export function render() {
     </aside>
     <section class="card">
       ${sel ? `<div class="row between wrap gap">
-          <div><h3 class="flush">${esc(sel.name)}</h3><p class="small muted">${esc(summaryLine(sel.summary))}</p></div>
+          <div><h2 class="flush">${esc(sel.name)}</h2><p class="small muted">${esc(summaryLine(sel.summary))}</p></div>
           <div class="row gap wrap"><button class="btn sm" data-act="hist-resume" data-id="${esc(sel.id)}">분석 계속</button><button class="btn sm primary" data-act="hist-present" data-id="${esc(sel.id)}" ${sel.hasData ? "" : "disabled"}>${icon("play", 14)}발표 시작</button><button class="btn sm ghost" data-act="hist-rename" data-id="${esc(sel.id)}">이름 바꾸기</button><button class="btn sm ghost danger" data-act="hist-del-project" data-id="${esc(sel.id)}">작업 삭제</button></div>
         </div>
         ${sel.id !== currentPid ? `<p class="hint small">${state.dataset ? "지금 열린 설문과 다른 작업입니다." : "설문 파일이 열려 있지 않습니다."} ${sel.hasData ? "원자료와 최신 설정을 바로 복원할 수 있습니다." : "같은 설문 파일을 다시 연결하면 저장된 설정이 적용됩니다."}</p>` : ""}

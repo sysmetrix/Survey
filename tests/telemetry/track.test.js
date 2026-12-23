@@ -68,7 +68,7 @@ test("sanitizeExtra: 허용 목록에 없는 키는 섞여 들어가지 않는�
 
 test("trackEvent + flush: 등록된 이벤트만 배치로 전송된다", async () => {
   const sent = [];
-  initTelemetry({ version: "test-1", send: events => { sent.push(...events); } });
+  initTelemetry({ version: "test-1", enabled: true, send: events => { sent.push(...events); } });
   trackEvent("load", "view_enter");
   trackEvent("load", "sample_load", { file: "구글폼.csv" });
   trackEvent("load", "unknown_event"); // 등록 안 됨 — 큐에 들어가지 않아야 함

@@ -9,7 +9,9 @@ export function pairQuality(columns) {
   }
   for (const items of groups.values()) {
     const a = items.filter(c => c.time === "pre"), b = items.filter(c => c.time === "post");
-    if (!a.length || !b.length) { add("pair-missing", "사전 또는 사후 문항이 누락되었습니다.", items); continue; }
+    // 사후에만 물은 문항(만족도·추천의향 등)은 정상적인 설계다 — 변화 분석에서만 빠지므로 오류가 아니라 정보로 알린다
+    if (!a.length) { issues.push({ level: "info", code: "pair-missing", msg: "사후에만 물은 문항이라 사전·사후 변화를 계산하지 않습니다.", keys: items.map(c => c.key) }); continue; }
+    if (!b.length) { add("pair-missing", "짝이 되는 사후 문항이 없습니다.", items); continue; }
     if (a.length !== 1 || b.length !== 1) { add("pair-duplicate", "문항 연결 ID가 중복되었습니다.", items); continue; }
     if (a[0].role !== b[0].role) add("role-mismatch", "사전·사후 문항의 분석 역할이 다릅니다.", items);
     if (items.some(c => c.role === "likert" && (!Number.isFinite(c.scale?.min) || !Number.isFinite(c.scale?.max) || c.scale.max <= c.scale.min))) add("scale-invalid", "척도 범위를 확인할 수 없습니다.", items);
