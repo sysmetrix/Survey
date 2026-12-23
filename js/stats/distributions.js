@@ -254,5 +254,49 @@ export function ptukey(q, cc, df, rr = 1) {
 /** 스튜던트화 범위분포 분위수 */
 export const qtukey = (p, cc, df) => invert(q => ptukey(q, cc, df), p, 0.01, 20);
 
+// ── 비중심 t (효과크기 신뢰구간) ──
+/** 비중심 t 의 CDF 를 비중심모수 δ 의 함수로 돌려준다: P(T≤t | df, δ) = ∫ Φ(t·s − δ)·f(s) ds,  s = √(χ²_df/df).
+ *  t 와 df 가 고정된 채 δ 를 찾는 데 쓰므로 적분점·가중치를 한 번만 만든다(16점 가우스-르장드르를 구간마다 적용) */
+export function nctCdfByNcp(t, df) {
+  const half = 9 / Math.sqrt(2 * df), lo = Math.max(0, 1 - half), hi = 1 + half;
+  const panels = Math.min(60, Math.max(4, Math.ceil(Math.abs(t) * (hi - lo) / 8)));
+  const lc = Math.LN2 + (df / 2) * Math.log(df / 2) - lgamma(df / 2);
+  const h = (hi - lo) / panels / 2, ts = [], w = [];
+  for (let i = 0; i < panels; i++) {
+    const mid = lo + (2 * i + 1) * h;
+    for (let j = 0; j < 8; j++) for (const sign of [-1, 1]) {
+      const s = mid + sign * XLEGQ[j] * h;
+      ts.push(t * s);
+      w.push(ALEGQ[j] * h * Math.exp(lc + (df - 1) * Math.log(s) - df * s * s / 2));
+    }
+  }
+  return ncp => { let sum = 0; for (let i = 0; i < w.length; i++) if (w[i] > 1e-18) sum += w[i] * pnorm(ts[i] - ncp); return Math.min(1, Math.max(0, sum)); };
+}
+/** 비중심 t CDF */
+export const pnct = (t, df, ncp) => nctCdfByNcp(t, df)(ncp);
+
+/** 관측된 t 를 만들 수 있는 비중심모수의 신뢰구간(기본 95%) — 검정 뒤집기(Steiger & Fouladi 1997) */
+export function ncpCi(t, df, level = 0.95) {
+  if (!Number.isFinite(t) || !(df >= 1)) return [NaN, NaN];
+  const cdf = nctCdfByNcp(t, df), tail = (1 - level) / 2;
+  const spread = -qnorm(tail) * Math.sqrt(1 + t * t / (2 * df));
+  const solve = (p, start) => {
+    const g = x => cdf(x) - p;                         // δ 가 커지면 작아진다
+    let step = Math.max(0.25, spread / 4), a = start - step, b = start + step, ga = g(a), gb = g(b);
+    for (let k = 0; k < 60 && ga < 0; k++) { b = a; gb = ga; step *= 2; a -= step; ga = g(a); }
+    for (let k = 0; k < 60 && gb > 0; k++) { a = b; ga = gb; step *= 2; b += step; gb = g(b); }
+    if (!(ga >= 0 && gb <= 0)) return NaN;
+    let side = 0;                                      // Illinois 할선법
+    for (let k = 0; k < 100 && b - a > 1e-10 * Math.max(1, Math.abs(a)); k++) {
+      const x = (a * gb - b * ga) / (gb - ga), gx = g(x);
+      if (Math.abs(gx) < 1e-12) return x;
+      if (gx > 0) { a = x; ga = gx; if (side === 1) gb /= 2; side = 1; }
+      else { b = x; gb = gx; if (side === -1) ga /= 2; side = -1; }
+    }
+    return (a + b) / 2;
+  };
+  return [solve(1 - tail, t - spread), solve(tail, t + spread)];
+}
+
 /** F분포 분위수 */
 export const qf = (p, df1, df2) => invert(f => pf(f, df1, df2), p, 1e-8, 10);
