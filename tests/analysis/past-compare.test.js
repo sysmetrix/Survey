@@ -170,8 +170,8 @@ test("보기 이름이 달라도 뜻이 같으면 구성을 견주고, 애매하
   const p = comparePast(A, pastSummary(rows(v => (v === "남" ? "남학생" : "여학생")), cb), cb).profiles;
   assert.deepEqual([p.unlike, p.rows[0].levels.map(l => l.value).sort()], [[], ["남", "여"]]);
   assert.equal(p.rows[0].levels.reduce((s, l) => s + l.past, 0), 36);
-  // 지난 자료에 '남자'와 '남성'이 함께 있으면 어느 쪽인지 정하지 않는다
-  assert.deepEqual(comparePast(A, pastSummary(rows((v, i) => (v === "여" ? "여학생" : i % 3 ? "남자" : "남성")), cb), cb).profiles.rows.flatMap(r => r.levels.filter(l => l.value === "남" && l.past)), []);
+  // 지난 자료에 '남자'와 '남성'이 함께 있어도 같은 답으로 합쳐 견준다
+  assert.deepEqual(comparePast(A, pastSummary(rows((v, i) => (v === "여" ? "여학생" : i % 3 ? "남자" : "남성")), cb), cb).profiles.rows.flatMap(r => r.levels.filter(l => l.value === "남").map(l => l.past)), [18]);
 });
 
 test("직접 이은 문항은 보고서에 밝힌다", () => {

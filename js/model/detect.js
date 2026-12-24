@@ -1,7 +1,7 @@
 // 열 역할 자동 판별 — 직원이 "데이터 설정" 화면에서 검토·수정하는 초안을 만든다
 import { toNum, isBlank, halfWidth } from "../core/util.js";
-import { matchLabelSet, leadingNumber, isMissingLabel } from "./label-sets.js";
-import { splitMulti, delimRe, pickDelimiter } from "./recode.js";
+import { matchLabelSet, leadingNumber, isMissingLabel, LABEL_SETS } from "./label-sets.js";
+import { splitMulti, delimRe, pickDelimiter, unitNumber, isNoAnswer } from "./recode.js";
 
 export const ROLES = {
   id: "응답자 ID", demographic: "응답자 특성", likert: "척도 문항", nps: "추천의향(NPS)",
@@ -17,10 +17,9 @@ const ORG_NAME_RE = /(동아리|학교|학원|기관|센터|단체|프로그램|
 /** 개인정보·촬영 동의 문항과 입력 담당자용 열 */
 const CONSENT_RE = /(개인\s*정보|초상권|정보\s*(제공|활용)|사진|촬영|영상).*동의|^\s*동의\s*(여부|서)?\s*$/;
 const CONSENT_VALUE_RE = /^(네|예|아니[오요]?|(미|비)?동의(함|합니다|하지\s*않(음|습니다)|안\s*함)?|[oxyn○×]|yes|no|(네|예)[,\s]*동의(함|합니다)?)[.\s]*$/i;
-const ADMIN_RE = /^\s*(비고|검수|입력자|입력\s*일(자|시)?|조사자|조사원|확인\s*(란|자)?)\s*$/;
+const ADMIN_RE = /^\s*(비고|검수|입력자|입력\s*일(자|시)?|조사자|조사원|(입력자|담당자|조사자)?\s*메모|확인\s*(란|자)?|소계|합계|총계|총점|소요\s*시간|조사\s*일(자)?)\s*$/;
 /** 횟수·시간처럼 크기를 적는 문항 */
-const COUNT_RE = /횟수|경력|시간\s*\(\s*(분|시간)\s*\)|시간은|몇\s*시간|출석|일수|월\s*평균|평균\s*(시간|모임|횟수)/;
-const UNIT_RE = /^([\d.]+)\s*(회|번|시간|일|개월|년|명|개|분)$/;
+const COUNT_RE = /횟수|경력|시간\s*\(\s*(분|시간)\s*\)|시간은|몇\s*시간|출석|일수|월\s*평균|평균\s*(시간|모임|횟수)|(?<!점)\s수\s*$|(?:명|인원|참가자)\s*수\s*$/;
 const NPS_RE = /추천|권하고|권할/;
 const DEMOG_RE = /^\s*(\d+[.)]\s*)?(성별|학년|연령(대)?|나이|지역|거주\s*지역|학교(급|명)?|소속|신분|구분|참여자\s*유형|유형|참여\s*(횟수|경로|기간|회차)|직업|가구\s*형태|학급|반|기수|회차|프로그램(명)?|참여\s*프로그램)\s*$/;
 /** "귀하의 학년은 무엇입니까?", "올해 참여 횟수(회)"처럼 문장으로 물은 응답자 특성 */
@@ -60,6 +59,7 @@ function looksFixed(answers, n, maxOptions = 12) {
 }
 /** 쉼표가 든 보기("봉사시간, 스펙 때문에")는 조각이 늘 붙어 다니므로 한 보기로 되돌린 복수응답 보기 목록 */
 export function multiOptions(values, delimiter = pickDelimiter(values)) {
+  values = values.filter(v => !isNoAnswer(v));
   if (delimiter !== ",") return [...new Set(values.filter(v => !isBlank(v)).flatMap(v => splitMulti(v, delimRe(delimiter))))];
   const rows = values.filter(v => !isBlank(v)).map(v => String(v)), lists = rows.map(v => splitMulti(v)), count = new Map(), next = new Map();
   lists.forEach(ts => ts.forEach((t, i) => { count.set(t, (count.get(t) || 0) + 1); if (i + 1 < ts.length) { const k = `${t}\u0001${ts[i + 1]}`; next.set(k, (next.get(k) || 0) + 1); } }));
@@ -72,16 +72,21 @@ export function multiOptions(values, delimiter = pickDelimiter(values)) {
 }
 const YESNO_RE = /여부|유무|예\s*\/\s*아니|O\s*\/\s*X|(있|했|였|았|었)(나요|습니까|는지)/i;
 const OPINION_RE = /만족|도움|유익|친절|적절|흥미|편리|추천|좋|느끼|느낀|생각|수준|정도|다\s*[.*]?\s*(\([^)]*\)|\[[^\]]*\])?\s*$/;
-const DATE_VALUE_RE = /^\d{4}[./-]\s?\d{1,2}[./-]\s?\d{1,2}/;
+const DATE_VALUE_RE = /^(\d{4}[./-]\s?\d{1,2}[./-]\s?\d{1,2}|\d{2}[./]\s?(1[0-2]|0?[1-9])[./]\s?(3[01]|[12]\d|0?[1-9])\.?$)/;
 
+const ACT = "(?:교육|체험|상담|프로그램|수업|활동|캠프|참여|이용)(?:에)?\\s*(?:참여\\s*|받기\\s*)?";
+const BEFORE = `${ACT}전(?:에는|에|의)?|(?:${ACT}(?:을|를)?\\s*)?(?:처음\\s*)?시작할\\s*때(?:의|에는)?|처음(?:의|에는)`, AFTER = `${ACT}후(?:에는|에|의)?`, NOW = "지금(?:의|은)?|현재(?:의|는)?";
 const TIME_WORDS = [
-  [/^(사전|참여\s*전|pre)$/i, "pre", false],
-  [/^(사후|참여\s*후|post)$/i, "post", false],
+  [new RegExp(`^(사전|${BEFORE}|pre)$`, "i"), "pre", false],
+  [new RegExp(`^(사후|${AFTER}|post)$`, "i"), "post", false],
   [/^(이전|과거|참여\s*이전)$/i, "pre", true],
-  [/^(현재|지금|참여\s*이후)$/i, "post", true],
+  [new RegExp(`^(${NOW}|참여\\s*이후)$`), "post", true],
 ];
-const PREFIX_RE = /^\s*[\[(<【]?\s*(사전|사후|이전|현재|참여\s*전|참여\s*후|pre|post)\s*[\])>】]?\s*[_\-.:·)\s]+(.+)$/i;
-const SUFFIX_RE = /^(.+?)\s*(?:[_\-]\s*|\s*[\[(<【]\s*)(사전|사후|이전|현재|pre|post)\s*[\])>】]?\s*$/i;
+const TIME_ANY = `사전|사후|이전|${BEFORE}|${AFTER}|${NOW}|pre|post`;
+const PREFIX_RE = new RegExp(`^\\s*[\\[(<【]?\\s*(${TIME_ANY})\\s*[\\])>】]?\\s*[_\\-.:·,)\\s]+(.+)$`, "i");
+const SUFFIX_RE = new RegExp(`^(.+?)\\s*(?:[_\\-]\\s*|\\s*[\\[(<【]\\s*)(${TIME_ANY})\\s*[\\])>】]?\\s*$`, "i");
+/** 짝을 찾을 때는 '몇 점이었나요'와 '몇 점인가요'를 같게 본다 */
+const sameTense = s => s.replace(/이었(나요|습니까)|였(나요|습니까)/g, "인가요").replace(/입니까/g, "인가요");
 
 /** 사전/사후 표기 파싱 */
 export function parseTime(header) {
@@ -92,20 +97,20 @@ export function parseTime(header) {
   if (!word) return null;
   const w = word.replace(/\s+/g, " ").trim();
   for (const [re, time, retro] of TIME_WORDS) {
-    if (re.test(w)) return { time, retrospective: retro, pairKey: normKey(rest) };
+    if (re.test(w)) return { time, retrospective: retro, pairKey: normKey(sameTense(rest)) };
   }
   return null;
 }
 
 /** '사전 안내가 충분했다'처럼 구분 기호 없이 띄어쓰기만 있어 시점 표시인지 확실하지 않은 헤더 */
-const LOOSE_TIME_RE = /^\s*(사전|사후|이전|현재|참여\s*전|참여\s*후|pre|post)\s+[^\s_\-.:·)\]>】]/i;
+const LOOSE_TIME_RE = new RegExp(`^\\s*(${TIME_ANY})[,\\s]\\s*[^\\s_\\-.:·)\\]>】]`, "i");
 export const isLooseTime = header => LOOSE_TIME_RE.test(String(header)) && !!parseTime(header);
 
 /** 문항 짝 비교용 키 */
 export const normKey = s => String(s ?? "").replace(/^\s*(Q|문항|문)?\s*\d+(-\d+)?\s*[.)\]:]\s*/i, "").replace(/[\s?？.,·*]/g, "").toLowerCase();
 
 /** "귀하의 성별을 선택해 주세요" → "성별" (표와 문장에 그대로 쓰면 '성별을 선택해 주세요에 따른 비교'가 되므로) */
-const TRAIT_ASK_LABEL_RE = /^(?:(?:귀하|본인|당신|자신|참여자|응답자)(?:의|은|는)?\s*)?(성별|학년|연령대?|나이|거주\s*지역|학교급|소속|직업)\s*(?:은|는|이|가|을|를)?\s*(?:무엇(?:입니까|인가요|이에요|인지)?|어떻게\s*되(?:나요|십니까|세요|시나요)|어디(?:입니까|인가요)|(?:선택|표시|체크|입력)\s*해?\s*(?:주세요|주십시오)|(?:골라|적어|써)\s*(?:주세요|주십시오))\s*[.?？]?$/;
+const TRAIT_ASK_LABEL_RE = /^(?:(?:귀하|본인|당신|자신|참여자|응답자)(?:의|은|는)?\s*)?(성별|학년|연령대?|나이|거주\s*지역|학교급|소속|직업)\s*(?:은|는|이|가|을|를)?\s*(?:(?<=[은는])|무엇(?:입니까|인가요|이에요|인지)?|어떻게\s*되(?:나요|십니까|세요|시나요)|어디(?:입니까|인가요)|(?:선택|표시|체크|입력)\s*해?\s*(?:주세요|주십시오)|(?:골라|적어|써)\s*(?:주세요|주십시오))\s*[.?？]?$/;
 
 /** 표시용 문항명 — 번호·필수 표시·물음표만 정리하고 내용은 자르지 않음(보고서에서 문항이 잘리지 않도록) */
 export function shortLabel(header, { keepTime = false } = {}) {
@@ -128,7 +133,7 @@ export function shortLabel(header, { keepTime = false } = {}) {
 /** 구글폼 그리드 헤더의 상위 질문 (영역 후보) */
 export function gridParent(header) {
   const g = String(header ?? "").match(/^(.*?)\s*\[([^\]]+)\]\s*$/);
-  return g && g[1].trim() ? g[1].trim().replace(/^\s*(Q|문항|문)?\s*\d+\s*[.)]\s*/i, "") : null;
+  return g && g[1].trim() ? g[1].trim().replace(/^\s*(Q|문항|문)?\s*\d+(-\d+)*\s*[.)]\s*/i, "") : null;
 }
 
 /** 헤더 텍스트로 연도 열의 의미(출생/활동시작) 추정. 매칭 안 되면 null */
@@ -201,22 +206,81 @@ export function detectColumn(header, values) {
   const circled = nonBlank.filter(v => /^[①-⑳][①-⑳\s,·]*[①-⑳]$/.test(String(v).trim())).length;
   if (circled >= Math.max(2, n * 0.1)) return { role: "multi", options: [...tset].sort(), delimiter, confidence: 0.75, reason: `번호 여러 개를 이어 쓴 응답 ${circled}건` };
   // "4회"와 4가 섞인 횟수·시간 칸
-  const units = COUNT_RE.test(h) ? [...distinct].filter(v => UNIT_RE.test(v)) : [], empty = [...distinct].filter(v => isMissingLabel(v) || isDash(v));
-  if (units.length && nonBlank.some(v => typeof v === "number") && [...distinct].every(v => UNIT_RE.test(v) || Number.isFinite(Number(v)) || empty.includes(v))) {
-    return { role: "numeric", ...(empty.length ? { suggestMissing: empty } : {}), labelMap: Object.fromEntries(units.map(v => [v, Number(v.match(UNIT_RE)[1])])), confidence: 0.75, reason: "횟수·시간(단위가 섞인 숫자)" };
+  const units = COUNT_RE.test(h) || /시간|수\s*$|몇\s*(분|번|회|일|명)|얼마|금액|비용/.test(h) ? [...distinct].filter(v => unitNumber(v, h) !== null && !Number.isFinite(Number(v))) : [], empty = [...distinct].filter(v => isMissingLabel(v) || isDash(v));
+  if (units.length && nonBlank.some(v => Number.isFinite(Number(v))) && nonBlank.filter(v => units.includes(String(v).trim()) || Number.isFinite(Number(v)) || empty.includes(String(v).trim())).length >= n * 0.9) {
+    return { role: "numeric", ...(empty.length ? { suggestMissing: empty } : {}), labelMap: Object.fromEntries(units.map(v => [v, unitNumber(v, h)])), confidence: 0.75, reason: "횟수·시간(단위가 섞인 숫자)" };
   }
 
   // '해당 없음'·'-' 같은 칸은 척도인지 가르는 비율에서 빼고, 결측 후보로 알려 준다(많이 섞여도 문항이 분석에서 사라지지 않게)
   const holes = [...new Set(nonBlank.filter(v => isMissingLabel(v) || isDash(v)).map(v => String(v).trim()))];
   const body = holes.length ? nonBlank.filter(v => !holes.includes(String(v).trim())) : nonBlank;
   if (holes.length && body.length >= 3 && body.length >= n * 0.3) {
-    const det = detectScale(h, body);
+    const det = withHeaderScale(h, detectScale(h, body), body);
     if (det && ["likert", "nps", "numeric"].includes(det.role)) {
       const codes = [...new Set([...(det.suggestMissing || []), ...holes])];
       return { ...det, suggestMissing: codes, reason: `${det.reason.replace(/ · 결측 (코드 )?후보.*$/, "")} · 결측 후보 ${codes.join(", ")}` };
     }
   }
-  return detectScale(h, nonBlank) || detectWords(h, nonBlank, { tokens, tset, distinct, delimiter });
+  return withHeaderScale(h, detectScale(h, nonBlank), nonBlank) || detectWords(h, nonBlank, { tokens, tset, distinct, delimiter });
+}
+
+const GOOD_WORD = /만족|그렇|좋|우수|도움|충분|필요|높|동의|자주|항상|쉬|쉽|친절|편|최고|훌륭/, BAD_WORD = /불만|불편|않|아니|아님|없|나쁨|나쁘|나쁜|미흡|부족|못|반대|어렵|어려|전혀|힘듦|힘들|낮|싫|불필요|불친절/;
+const good = s => GOOD_WORD.test(s) && !BAD_WORD.test(s), bad = s => BAD_WORD.test(s);
+const SCALE_TEXT_RE = /(\d{1,2})\s*(점)?\s*[(=:.]?\s*([가-힣][가-힣\s]{0,14})?\s*[),\s]*(?:~|∼|-|–|—|→|⇒|…|\.{2,}|부터|에서)\s*(\d{1,2})\s*(점)?\s*[(=:.]?\s*([가-힣][가-힣\s]{0,14})?/;
+/**
+ * 제목에 적힌 척도 — "1점 매우 힘듦 ~ 10점 매우 편안함", "(1~10점)", "5점 만점", "1매우만족~5매우불만", 별점
+ * @returns {{min:number|null, max:number, low:string, high:string, bestFirst:boolean, text:string}|null} min null: 적혀 있지 않음
+ */
+export function headerScale(header) {
+  const h = halfWidth(header).replace(/[①-⑩]/g, c => ` ${"①②③④⑤⑥⑦⑧⑨⑩".indexOf(c) + 1}.`), make = (a, b, low, high, text) => {
+    if (a > b) [a, b, low, high] = [b, a, high, low];
+    return a <= 1 && b >= 3 && b <= 10 ? { min: a, max: b, low, high, bestFirst: good(low) && bad(high), text } : null;
+  };
+  const m = h.match(SCALE_TEXT_RE), low = (m?.[3] || "").trim(), high = (m?.[6] || "").trim();
+  if (m && (m[2] || m[5] || ((good(low) || bad(low)) && (good(high) || bad(high))))) { const r = make(+m[1], +m[4], low, high, m[0]); if (r) return r; }
+  // "1.매우만족 2.만족 3.보통 4.불만 5.매우불만"
+  const list = [...h.matchAll(/(\d{1,2})\s*[.)=:점]?\s*([가-힣][가-힣\s]*)/g)], at = list.findIndex((x, i) => +x[1] === 1 && list[i + 2] && +list[i + 1][1] === 2);
+  if (at >= 0) {
+    let end = at;
+    while (list[end + 1] && +list[end + 1][1] === +list[end][1] + 1) end++;
+    const a = list[at][2].trim(), b = list[end][2].trim();
+    if ((good(a) && bad(b)) || (bad(a) && good(b))) { const r = make(1, +list[end][1], a, b, h.slice(list[at].index, list[end].index + list[end][0].length)); if (r) return r; }
+  }
+  const full = h.match(/(\d{1,2})\s*점\s*만점/);
+  if (full && +full[1] >= 4 && +full[1] <= 10) return { min: null, max: +full[1], low: "", high: "", bestFirst: false, text: full[0] };
+  return /별점/.test(h) ? { min: 1, max: 5, low: "", high: "", bestFirst: false, text: "" } : null;
+}
+/** 제목에 척도가 적혀 있고 응답이 그 안에 들면 응답에서 어림한 범위 대신 쓴다 */
+function withHeaderScale(h, det, values) {
+  if (!det || det.labelSetId || !(det.role === "likert" || det.constant !== undefined || det.binary)) return det;
+  const hs = headerScale(h);
+  if (!hs) return det;
+  const codes = (det.suggestMissing || []).filter(v => !(Number(v) >= (hs.min ?? 1) && Number(v) <= hs.max));
+  const nums = values.filter(v => !codes.includes(String(v))).map(v => det.labelMap?.[String(v).trim()] ?? toNum(v)).filter(v => v !== null && Number.isFinite(v));
+  const min = hs.min ?? (nums.includes(0) ? 0 : 1);
+  if (!nums.length || nums.some(v => v < min || v > hs.max || !Number.isInteger(v))) return det;
+  const { constant, binary, suggestMissing, ...rest } = det;
+  return { ...rest, role: "likert", scale: { min, max: hs.max }, scaleFixed: true, confidence: Math.max(det.confidence, 0.8), ...(codes.length ? { suggestMissing: codes } : {}), reason: `제목에 적힌 척도 ${min}~${hs.max}점${codes.length ? ` · 결측 후보 ${codes.join(", ")}` : ""}` };
+}
+
+/** '지루했다'·'쉽게 포기한다'처럼 그렇다고 답할수록 좋지 않은 뜻인 문항 */
+const NEG_STATE = /지루(?!할\s*틈)|따분|힘들|힘듦|힘든\s*(편|정도)|벅찼|벅차|빡빡|무리(였|이)|번거[롭로]|(서류|업무)[가는이]\s*많|잡무|혼자라고|(길|오래)\s*기다|기다[리린][가-힣\s]*(길|오래)|(문제|불만)[이가]\s*(잦|많았)|일이\s*잦|쉴\s*틈이?\s*없|어려웠|어렵(다|게\s*느|나요|습니까|고)|어려움을\s*(느|겪)|불편|부담|외롭|외로[운웠움]|불안|우울|스트레스|짜증|피곤|지[치쳤쳐](다|는|었|고|$)|포기(하|한|해)|그만\s*(두고|하고|둘)|걱정|무섭|무서[웠운워]|두렵|답답|불쾌|소외|무시(당|하|한|받)|후회|실망|불공평|불친절|복잡(했|하|한)|헷갈|산만|싫|귀찮|시끄러|부족(했|하|함)|(재미|흥미|관심)(가|는|도)?\s*없|도움이\s*(안|되지\s*않)|잠들기\s*어려|잠을\s*(잘\s*)?못|못\s*(했|한)다|너무\s*(길|짧|많|적|빨|빠|느|어려|어렵|더|춥|추|시끄|좁|비싸|멀)/;
+const NOT_NEG = /줄[어었이]|줄(고|게)|덜\s|감소|해소|극복|이겨|견[디뎌]|참(고|을|아)|참았|사라|벗어|이해(할|한|해|하[게고려])|대처|해결|관리[할하]|조절|도와|돕|나아|예방|풀(렸|리|어|었|수)|수\s*있|(어도|더라도|해도|지만)|걱정해\s*(주|준)|(불편|부족|어려운|힘든)\s*(사항|점|친구|이웃|사람|부분)|없[었다이어애음는]|않/;
+export function isNegativeItem(text) {
+  let s = halfWidth(text);
+  if (/(재미|흥미|관심)(가|는|도)?\s*없|쉴\s*(틈|시간)이?\s*없었?다|도움이\s*(안|되지\s*않)/.test(s) && !/않(지|은\s*것은)|없지\s*않/.test(s)) return true;
+  s = s.replace(/(이유|까닭)\s*없이|할\s*일이\s*없[어고]/g, "");
+  return NEG_STATE.test(s) && !NOT_NEG.test(s);
+}
+/** 점수를 뒤집어야 높은 점수가 좋은 뜻이 되는가: "best-first"(제목에 1점이 가장 좋다고 적힘) | "negative"(부정적으로 묻는 문항) | null */
+export function directionOf(col) {
+  const h = String(col.header ?? ""), family = LABEL_SETS.find(s => s.id === col.labelSetId)?.family, hs = headerScale(h), rest = hs?.text ? halfWidth(h).replace(hs.text, " ") : h;
+  if (/역\s*코딩|reverse[\s_-]*coded|recoded/i.test(h)) return null;
+  const best = !col.labelSetId && !!hs?.bestFirst;
+  // 만족도·도움·우수로 답한 문항은 문항 이름이 부정적이어도 답 자체가 좋고 나쁨을 나타낸다
+  const agree = family ? /^(agree|freq)/.test(family) : !hs?.low || /그렇|아니|아님|않|동의|자주|없|항상|낮|높|전혀|많이|심함|심하/.test(hs.low + hs.high);
+  const negative = agree && (isNegativeItem(shortLabel(rest)) || isNegativeItem(gridParent(rest) || ""));
+  return best === negative ? null : best ? "best-first" : "negative";
 }
 
 /** 숫자·라벨 척도 판별 (아니면 null) */
@@ -240,7 +304,7 @@ function detectScale(h, nonBlank) {
       }
     }
     // 출석·하루 평균 시간처럼 크기를 적은 문항은 집단이 아니라 평균을 본다
-    if (COUNT_RE.test(h) && !OPINION_RE.test(h) && !/충분|적당|부족|길|짧/.test(h) && (!ints || (/출석|평균|시간은|몇\s*시간/.test(h) && d >= 3 && max > 5)) && !nonBlank.some(isWorded)) return { role: "numeric", confidence: 0.7, reason: "횟수·시간을 적은 숫자" };
+    if (COUNT_RE.test(h) && !OPINION_RE.test(h) && !/충분|적당|부족|길|짧/.test(h) && (!ints || (/출석|평균|시간은|몇\s*시간|수\s*$/.test(h) && d >= 3 && max > 5)) && !nonBlank.some(isWorded)) return { role: "numeric", confidence: 0.7, reason: "횟수·시간을 적은 숫자" };
     if (isDemogHeader(h) && d <= 20) return { role: "demographic", confidence: 0.7, reason: "응답자 특성 열 이름(숫자 코드)" };
     // 보기 뜻이 사전에 없고 의견을 묻는 문항도 아니면 번호를 점수로 쓰지 않는다("1. 초등학교, 2. 중학교")
     const worded = !ls && nonBlank.filter(isWorded).length / n >= 0.5;
@@ -338,7 +402,7 @@ export const REVERSE_RE = /역\s*문항|역\s*채점|\(R\)|\[R\]/i;
 
 /** 척도 범위 조화: 같은 시트 척도 문항 중 가장 흔한 범위로 맞춤 (예: 1~4만 관측된 5점 문항) */
 export function harmonizeScales(columns) {
-  const likert = columns.filter(c => c.role === "likert" && c.scale && !c.labelSetId);
+  const likert = columns.filter(c => c.role === "likert" && c.scale && !c.labelSetId && !c.scaleFixed);
   // 같은 자료의 10점 척도 문항에 0점이 있으면 1~10으로 추정한 문항도 0~10 척도로 본다
   if (likert.some(c => c.scale.min === 0 && c.scale.max === 10 && c.observedMax > 7)) likert.forEach(c => { if (c.scale.min === 1 && c.scale.max === 10) c.scale = { min: 0, max: 10 }; });
   const counts = new Map();
@@ -347,6 +411,8 @@ export function harmonizeScales(columns) {
   if (!common) return;
   const [cmin, cmax] = common[0].split("-").map(Number);
   likert.forEach(c => {
+    // 5점이 넉넉히 나오고 6·7점이 없으면 5점 척도일 수 있어 7점으로 늘리지 않고 확인을 받는다
+    if (c.scale.max === 5 && cmax > 5 && c.observedMax === 5 && c.observedTop >= 0.25) { c.scaleDoubt = true; return; }
     if (c.scale.min === cmin && c.scale.max < cmax && c.observedMax !== undefined && c.observedMax <= cmax) c.scale = { min: cmin, max: cmax };
   });
 }
@@ -363,6 +429,8 @@ export function harmonizePairScales(columns) {
   for (const a of auto.filter(c => c.time === "pre")) {
     const b = auto.find(c => c.time === "post" && c.pairKey === a.pairKey);
     if (!b || (a.scale.min === b.scale.min && a.scale.max === b.scale.max)) continue;
+    if (!!a.scaleFixed !== !!b.scaleFixed) { const [from, to] = a.scaleFixed ? [a, b] : [b, a]; if (!(to.observedMax > from.scale.max)) { to.scale = { ...from.scale }; to.scaleFixed = true; } continue; }
+    if (a.scaleFixed) continue;
     const min = Math.min(a.scale.min, b.scale.min), max = Math.max(a.scale.max, b.scale.max);
     if ([a, b].some(c => c.scale.max < max && isFullScale(c.scale, c.observedMax))) continue;
     a.scale = { min, max }; b.scale = { min, max };
@@ -373,7 +441,7 @@ export function harmonizePairScales(columns) {
 export function markGuessedScales(columns) {
   const likert = columns.filter(c => c.role === "likert" && c.scale && !c.labelSetId);
   const same = (a, b) => a.scale.min === b.scale.min && a.scale.max === b.scale.max;
-  likert.forEach(c => { if (!likert.some(o => same(o, c) && isFullScale(o.scale, o.observedMax))) c.scaleGuessed = true; });
+  likert.forEach(c => { if (!c.scaleFixed && (c.scaleDoubt || !likert.some(o => same(o, c) && (o.scaleFixed || isFullScale(o.scale, o.observedMax))))) c.scaleGuessed = true; });
 }
 
 export const isOverallHeader = h => OVERALL_RE.test(String(h ?? ""));

@@ -44,6 +44,14 @@ export function topNames(sorted, valueText, nameText, unit = "문항") {
   return same.length > 1 ? `${nameText(same[0])} 등 ${same.length}개 ${unit}` : nameText(sorted[0]);
 }
 
+/** 문항 제목이 '성별'·'참여 경로'처럼 이름인지, '어떻게 알게 되었나요'처럼 물음·문장인지 */
+export const isNounLabel = s => !/(나요|까요?|가요|어요|아요|예요|에요|세요|시오|십시오|은|는|다|지)\s*[.?？]?\s*(\([^)]*\))?$/.test(String(s).trim()) && !/[,.?？]\s/.test(String(s).trim());
+/** "성별에 따른" / "‘어떻게 알게 되었나요’ 응답별" */
+export const byLabel = (label, tail = "에 따른") => (isNounLabel(label) ? `${label}${tail}` : tail === "에 따른" ? `‘${label}’ 응답별` : `‘${label}’ 응답${tail}`);
+/** 만족·평가를 묻는 문항인지 — 아니면 점수를 '만족도'라고 부르지 않는다 */
+export const isSatisItem = it => /만족|별점|유익|도움|좋았|좋다|친절|적절|적당|충분|재미|즐거|편리|편안|추천|satisf/i.test(`${it.header || ""} ${it.label || ""}`);
+export const isSatisSurvey = items => items.some(it => it.isOverall || isSatisItem(it));
+
 /** 수치 표기 */
 export const f2 = x => (Number.isFinite(x) ? round(x, 2).toFixed(2) : "-");
 /** -1~1 범위로 정해진 수치(상관·신뢰도 계수 등) 표기 — APA 관행대로 앞자리 0을 뗌: 0.67→.67, -0.37→-.37 */

@@ -29,7 +29,7 @@ test("분산 0: 유의하다고 하지 않고 p=NaN 과 사유를 돌려줌", ()
 test("Holm·BH: 검정할 수 없는 NaN 은 비교 개수에서 빼고 NaN 유지", () => {
   assert.deepEqual(holm([0.02, NaN, 0.03]), [0.04, NaN, 0.04]);
   assert.deepEqual(benjaminiHochberg([NaN, 0.04]), [NaN, 0.04]);
-  const vals = { sex: ["남", "남", "남", "여", "여", "여"], a: [5, 5, 5, 4, 4, 4], b: [1, 2, 3, 3, 4, 5] };
+  const vals = { sex: [..."남남남남남여여여여여"], a: [5, 5, 5, 5, 5, 4, 4, 4, 4, 4], b: [1, 2, 2, 2, 3, 3, 4, 4, 4, 5] };
   const survey = { demographics: [{ key: "sex", label: "성별" }], scales: [], values: k => vals[k] };
   const [a, b] = crossAnalysis(survey, [{ key: "a", label: "a", min: 1, max: 5 }, { key: "b", label: "b", min: 1, max: 5 }], null)[0].rows;
   assert.equal(a.test.untestable, NOTE); assert.ok(Number.isNaN(a.pHolm));

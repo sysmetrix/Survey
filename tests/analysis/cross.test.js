@@ -46,7 +46,7 @@ test("crossAnalysis: 넓은 출생연도 범위를 구간화하면 특성별 비
 test("numericCrossAnalysis: 연속형 수치는 원점수 평균으로 응답자 특성별 비교한다", () => {
   const survey = {
     demographics: [{ key: "sex", label: "성별" }],
-    values: key => key === "sex" ? ["여", "여", "여", "남", "남", "남"] : [2, 3, 4, 7, 8, 9],
+    values: key => key === "sex" ? [..."여여여여여남남남남남"] : [2, 3, 3, 3, 4, 7, 8, 8, 8, 9],
   };
   const out = numericCrossAnalysis(survey, [{ key: "count", label: "참여 인원" }]);
   assert.equal(out.length, 1);

@@ -80,7 +80,7 @@ export function redoChange() { const s = undo.redo(); if (s === null) return fal
 export function scheduleAutosave() {
   if (!prefs.autosave || !cache.available || !state.codebook) return;
   clearTimeout(timer);
-  timer = setTimeout(() => { saveSnapshot("auto").catch(reportSaveFailure); }, 2500);
+  timer = setTimeout(() => { saveSnapshot("auto").catch(reportSaveFailure); }, 1200);
 }
 export const hasPendingSave = () => !!timer && cache.saving;
 
