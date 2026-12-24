@@ -8,6 +8,7 @@ import { welchFromStats } from "../stats/ttest.js";
 import { holm } from "../stats/adjust.js";
 import { chiSquare } from "../stats/categorical.js";
 import { normKey } from "../model/detect.js";
+import { kpiValues, cleanKpiValues } from "../evaluation/past-kpi.js";
 import { MIN_SHOWN_N, MERGED_LABEL, displayParts } from "../narrative/small-groups.js";
 
 const fin = Number.isFinite;
@@ -39,18 +40,20 @@ function profileOf(r, header) {
 /**
  * 지난 응답 → 저장할 집계값. 두 조사를 같은 잣대로 재도록 지금 확인해 둔 문항 설정(역할·척도·점수 방향)으로 읽는다. 응답이 5명 미만인 문항은 싣지 않는다
  * @param {{sheet:number, index:number, header:string}[]} links 이어받기 때 직접 이은 문항: 지난 열 위치 → 이번 문항 제목
+ * @param {object[]} kpis 지금 성과지표(지난 실적을 같은 계산식으로 구해 둠)
  */
-export function pastSummary(source, current, { name = "", excludeStraight = false, links = [] } = {}) {
+export function pastSummary(source, current, { name = "", excludeStraight = false, links = [], kpis = [], scoreBasis = "exact" } = {}) {
   const dataset = !links.length ? source : { ...source, sheets: source.sheets.map((s, i) => ({ ...s, headers: s.headers.map((h, j) => links.find(l => l.sheet === i && l.index === j)?.header ?? h) })) };
   const { codebook } = applySavedCodebook(current, dataset, { carry: true });
   let survey = buildSurvey(dataset, codebook);
   if (excludeStraight && survey.straightLiners.length) survey = buildSurvey(dataset, codebook, { exclude: new Set(survey.straightLiners) });
-  const A = analyzeSurvey(survey), keep = x => x.n >= MIN_SHOWN_N;
+  const A = analyzeSurvey(survey, { scoreBasis }), keep = x => x.n >= MIN_SHOWN_N;
   // 지난 응답에 지금 척도를 벗어난 값이 많으면(5점 → 7점 등) 다른 척도로 물은 것이라 비교하지 않는다
   const unfit = key => { const c = survey.column(key); return c.invalid > (c.values.filter(v => v !== null).length + c.invalid) * 0.1; };
   const slim = ({ key, ...x }) => ({ ...x, ...("kind" in x && unfit(key) ? { unfit: true } : {}) });
   return cleanPast({ v: 1, name, fileName: dataset.fileName, excludeStraight, n: A.meta.n, items: itemsOf(A, codebook).filter(keep).map(slim), nps: npsOf(A, codebook).filter(keep).map(slim),
-    profiles: A.respondents.map(r => profileOf(r, codebook.columns.find(c => c.key === r.key)?.header || "")).filter(Boolean) });
+    profiles: A.respondents.map(r => profileOf(r, codebook.columns.find(c => c.key === r.key)?.header || "")).filter(Boolean),
+    kpi: kpiValues(A, codebook, kpis, new Set(codebook.columns.filter(c => c.role === "likert" && survey.column(c.key) && unfit(c.key)).map(c => c.key))) });
 }
 
 /** 저장 파일에서 읽은 값 점검: 형식이 다르면 버린다 */
@@ -64,8 +67,9 @@ export function cleanPast(p, nested = false) {
   const profiles = (Array.isArray(p.profiles) ? p.profiles : []).slice(0, 30).filter(x => x && Array.isArray(x.levels) && x.levels.length <= MAX_LEVELS && x.levels.every(count)).map(x => ({
     ...text(x), levels: x.levels.map(l => ({ value: str(l.value, 100), n: l.n })),
     ...(count(x.small) && Array.isArray(x.small.of) ? { small: { of: x.small.of.slice(0, MAX_LEVELS).map(v => str(v, 100)), n: x.small.n } } : {}) }));
+  const kpi = cleanKpiValues(p.kpi);
   const earlier = nested ? [] : (Array.isArray(p.earlier) ? p.earlier : []).slice(0, MAX_EARLIER).map(x => cleanPast(x, true)).filter(Boolean);
-  return { v: 1, name: str(p.name, 60) || "지난 조사", fileName: str(p.fileName, 200), excludeStraight: !!p.excludeStraight, n: fin(p.n) ? p.n : 0, items, nps, profiles, ...(earlier.length ? { earlier } : {}) };
+  return { v: 1, name: str(p.name, 60) || "지난 조사", fileName: str(p.fileName, 200), excludeStraight: !!p.excludeStraight, n: fin(p.n) ? p.n : 0, items, nps, profiles, ...(kpi ? { kpi } : {}), ...(earlier.length ? { earlier } : {}) };
 }
 
 /** 저장값 ↔ 조사 목록(최근 → 이전 순). 맨 앞이 문항별로 검정하는 기준 조사이고 나머지는 추이에만 쓴다 */

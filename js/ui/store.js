@@ -2,7 +2,8 @@
 import { buildCodebook, applySavedCodebook, lintCodebook, dataSheetCandidates } from "../model/codebook.js";
 import { buildSurvey } from "../model/survey.js";
 import { analyzeSurvey } from "../analysis/run.js";
-import { cleanPast, comparePast } from "../analysis/past-compare.js";
+import { cleanPast, comparePast, pastList } from "../analysis/past-compare.js";
+import { withPastActuals } from "../evaluation/past-kpi.js";
 import { readBusinessFromDataset } from "../evaluation/business-sheet.js";
 import { emptyLogicModel, normalizeLogicModel } from "../evaluation/logic-model.js";
 import { evaluateKpis } from "../evaluation/kpi.js";
@@ -234,7 +235,7 @@ export function compute() {
   const t0 = performance.now();
   const cb = state.codebook;
   const { survey, analysis, straight, excludedCount } = computeStats();
-  const kpis = state.kpis.filter(k => k.name);
+  const kpis = withPastActuals(state.kpis.filter(k => k.name), pastList(state.past), analysis, cb);
   const evaluation = kpis.length ? evaluateKpis(kpis, analysis, cb, state.settings.thresholds) : null;
   const lint = kpis.length || state.logicModel.goals.length ? lintEvaluation(state.logicModel, kpis, cb, analysis, state.settings.thresholds) : [];
   const past = comparePast(analysis, state.past, cb, { scoreBasis: state.settings.scoreBasis });

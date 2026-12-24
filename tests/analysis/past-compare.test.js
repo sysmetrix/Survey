@@ -32,7 +32,7 @@ test("원자료로 낸 Welch 결과와 집계값으로 낸 결과가 같다", ()
 
 test("저장하는 값에 응답 원자료가 없고 5명 미만 문항은 빠진다", () => {
   const past = pastSummary(LAST, run(NOW).cb, { name: "작년" });
-  assert.deepEqual(Object.keys(past).sort(), ["excludeStraight", "fileName", "items", "n", "name", "nps", "profiles", "v"]);
+  assert.deepEqual(Object.keys(past).sort(), ["excludeStraight", "fileName", "items", "kpi", "n", "name", "nps", "profiles", "v"]);
   assert.ok(past.items.every(i => !Object.values(i).some(v => typeof v === "object")));
   const few = data(rowsOf(36, 3, 2).map((r, i) => (i > 3 ? [r[0], null, ...r.slice(2)] : r)));
   assert.ok(!pastSummary(few, run(NOW).cb).items.some(i => i.label.includes("내용")));

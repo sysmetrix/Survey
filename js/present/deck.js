@@ -3,9 +3,10 @@
 //   차트는 메시지에 맞는 형태 1개, 근거(n·검정)는 각주·발표자 노트로
 import { pastTrendSeries } from "../analysis/past-compare.js";
 import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS, sigPhrase } from "../narrative/vocab.js";
+import { pastChange } from "../evaluation/past-kpi.js";
 import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
-import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText } from "../report/build-report.js";
+import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText, kpiDiffText, kpiPastText } from "../report/build-report.js";
 import { displayCross, MERGED_LABEL } from "../narrative/small-groups.js";
 import { score100, currentNps, npsHeadline } from "../analysis/items.js";
 import { koDate } from "../core/util.js";
@@ -73,7 +74,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
       aside: miss.length ? { title: "미달성 지표", items: miss.map(withRate) }
         : undecided.length ? { title: "판정하지 못한 지표", items: undecided.map(withRate).slice(0, 4) }
         : { title: s.mostly ? "모든 지표 목표 근접" : "모든 지표 목표 달성", items: E.results.map(withRate).slice(0, 4) },
-      notes: E.results.map(r => { const validation = isFeatureOn("referenceEvidence") ? validateKpiEvidence(r, (METRICS[r.metric] || METRICS.manual).kind) : { valid:false }; const evidence = validation.valid ? validation.evidence : null; return `${r.name}: 목표 ${kpiTargetText(r)}, 실적 ${kpiActualText(r)}, ${r.judgment}${r.facts ? ` (${r.facts})` : ""}${evidence ? ` · 해석 근거 [${evidence.id}] ${evidence.title}: ${evidence.principle} · 적용 사유 ${r.evidenceRationale}` : ""}`; }),
+      notes: E.results.map(r => { const validation = isFeatureOn("referenceEvidence") ? validateKpiEvidence(r, (METRICS[r.metric] || METRICS.manual).kind) : { valid:false }; const evidence = validation.valid ? validation.evidence : null; return `${r.name}: 목표 ${kpiTargetText(r)}, 실적 ${kpiActualText(r)}, ${r.judgment}${pastChange(r) ? `, 지난 조사 ${kpiPastText(r, r.pastActuals[0])}(${kpiDiffText(r, pastChange(r).diff)})` : ""}${r.facts ? ` (${r.facts})` : ""}${evidence ? ` · 해석 근거 [${evidence.id}] ${evidence.title}: ${evidence.principle} · 적용 사유 ${r.evidenceRationale}` : ""}`; }),
       source: `달성률 = 실적 ÷ 목표 × 100 · 판정: ${t.kpiAchieved}% 이상 달성, ${t.kpiMostly}% 이상 대체로 달성${isFeatureOn("referenceEvidence") ? ` · 검토 완료 근거 ${E.results.filter(r => validateKpiEvidence(r, (METRICS[r.metric] || METRICS.manual).kind).valid).length}건` : ""}`,
     });
   }
@@ -255,6 +256,9 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   if (outlook.declined.length) { const d = [...outlook.declined].sort((a, b) => a.diff - b.diff)[0]; improve.push(`${short(d.label, 18)} ${signed(d.diff)}점 하락${outlook.declined.length > 1 ? ` 등 ${outlook.declined.length}개 문항` : ""}`); next.push("점수가 떨어진 문항의 원인 점검"); }
   else if (outlook.allDeclined) { improve.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 하락`); next.push("점수가 떨어진 원인 점검"); }
   if (outlook.droppedNoTest.length) { const d = [...outlook.droppedNoTest].sort((a, b) => a.diff - b.diff)[0]; improve.push(`${short(d.label, 18)} ${signed(d.diff)}점 하락(검정 불가)`); next.push("점수가 떨어진 문항의 원인 점검"); }
+  const pastDown = (past?.rows || []).filter(r => isSig(r) && r.diff100 < 0).sort((a, b) => a.diff100 - b.diff100), pastUp = (past?.rows || []).filter(r => isSig(r) && r.diff100 > 0).sort((a, b) => b.diff100 - a.diff100);
+  if (pastUp.length && good.length < 4) good.push(`${short(pastUp[0].label, 16)} 지난 조사보다 ${signed(pastUp[0].diff100)}점${pastUp.length > 1 ? ` 등 ${pastUp.length}개 문항` : ""}`);
+  if (pastDown.length) { improve.push(`${short(pastDown[0].label, 16)} 지난 조사보다 ${signed(pastDown[0].diff100)}점${pastDown.length > 1 ? ` 등 ${pastDown.length}개 문항` : ""}`); next.push("지난 조사보다 낮아진 문항의 원인 점검"); }
   const focusKeys = new Set((A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").slice(0, 2).map(p => p.key));
   const lows = detail.filter(i => i.score100 < t.level[2] && !focusKeys.has(i.key)).reverse();
   (A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").slice(0, 2).forEach(p => { improve.push(`${short(p.label, 20)} 만족도 ${f2(p.performance)}점`); next.push(`${short(p.label, 20)} 개선 과제 수립`); });

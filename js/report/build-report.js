@@ -3,11 +3,12 @@ import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, si
 import { josa } from "../narrative/josa.js";
 import { literal } from "./inline-marks.js";
 import { pastTrendSeries } from "../analysis/past-compare.js";
+import { pastChange } from "../evaluation/past-kpi.js";
 import { displayCross, displayLevels, MERGE_NOTE, OMIT_NOTE } from "../narrative/small-groups.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
-import { METRICS, shownRate, kpiRateText } from "../evaluation/kpi.js";
+import { kpiDigits, METRICS, shownRate, kpiRateText } from "../evaluation/kpi.js";
 import { score100, currentNps, npsTimeTag, npsHeadline } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
 import { koDate, round } from "../core/util.js";
@@ -86,7 +87,7 @@ export const REVERSE_FIG_NOTE = "역채점 문항은 점수를 뒤집은 뒤의 
 
 function fmtKpi(v, metric) {
   if (!Number.isFinite(v)) return "-";
-  if (["mean", "prepostDiff", "effectSize", "score100", "postScore100", "prepostDiff100", "numericMean", "numericMedian", "numericPrepostDiff"].includes(metric)) return f2(v);
+  if (kpiDigits(metric) === 2) return f2(v);
   if (Number.isInteger(v)) return v.toLocaleString("ko-KR");
   return f1(v);
 }
@@ -100,6 +101,9 @@ const kpiActualValue = r => {
   }
   return `${s}${r.unit || ""}`;
 };
+/** 지난 조사 대비 차이 문구: 비율 지표는 %p */
+export const kpiDiffText = (r, diff) => `${!round(diff, kpiDigits(r.metric)) ? "0" : `${diff > 0 ? "+" : "−"}${fmtKpi(Math.abs(diff), r.metric)}`}${(r.unit || "") === "%" ? "%p" : r.unit || ""}`;
+export const kpiPastText = (r, v) => (Number.isFinite(v) ? `${fmtKpi(v, r.metric)}${r.unit || ""}` : "-");
 export { kpiTarget as kpiTargetText, kpiActualValue as kpiActualText };
 
 /**
@@ -150,6 +154,9 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   const nps0 = currentNps(A.nps)[0];
   if (nps0) sum.push(B("sum.nps", 1, `□ ${npsHeadline(nps0, A.nps)}: ${signed(nps0.nps, 1)}점`, true));
   if (detailItems.length >= 2) sum.push(B("sum.items", 1, flat100 ? `□ 세부 문항 ${detailItems.length}개의 점수가 모두 ${f2(detailItems[0].score100)}점으로 같음` : `□ 최고 문항 ${hiName}(${f2(detailItems[0].score100)}점), 최저 문항 ${loName}(${f2(detailItems.at(-1).score100)}점)`, true));
+  const pastTop = past && (past.rows.find(r => r.overall) || (past.rows.length === 1 ? past.rows[0] : null));
+  if (pastTop) sum.push(B("sum.past", 1, `□ 지난 조사 대비: ${pastTop.label} ${f2(pastTop.past.score100)}점 → ${f2(pastTop.now.score100)}점(**${signed(pastTop.diff100)}점**, 100점 환산), ${sigPhrase(pastTop.p)}`));
+  else if (past?.common) sum.push(B("sum.past", 1, `□ 지난 조사 대비: 공통 문항 ${past.common.k}개 평균 ${f2(past.common.past)}점 → ${f2(past.common.now)}점(**${signed(past.common.now - past.common.past)}점**, 100점 환산)`));
   const impTheme = A.text.flatMap(tx => tx.themes.filter(th => th.negative >= 2)).sort((a, b) => b.negative - a.negative)[0]?.name;
   if (impTheme) sum.push(B("sum.text", 1, `□ 주요 개선 요구: ${q(impTheme)} 관련 의견`, true));
   push({ type: "box", lines: sum.map(s => ({ key: s.key, text: s.text, frag: s.frag })) });
@@ -290,6 +297,25 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       if (r.facts && r.metric !== "manual") det.push(B(`kpi.${r.id}.facts`, 3, `산출 근거: ${r.facts}`));
     });
     bullets(det);
+    const cmp = past ? E.results.map(r => ({ r, c: pastChange(r) })) : [], hit = cmp.filter(x => x.c);
+    if (hit.length) {
+      push(H(2, "지난 조사 대비 성과지표 실적"));
+      const names = (list, head) => list.length && `${head}(${list.length}개): ${list.map(({ r, c }) => `${q(r.name)}(${kpiDiffText(r, c.diff)})`).join(", ")}`;
+      const better = names(hit.filter(x => x.c.better > 0), "지난 조사보다 나아진 지표"), worse = names(hit.filter(x => x.c.better < 0), "지난 조사에 못 미친 지표"), same = hit.filter(x => !x.c.better);
+      const typed = hit.filter(x => x.r.pastTyped);
+      bullets([
+        better && B("kpi.past.up", 1, better), worse && B("kpi.past.down", 1, worse),
+        same.length && B("kpi.past.same", 1, `지난 조사와 같은 지표(${same.length}개): ${same.map(x => q(x.r.name)).join(", ")}`),
+        B("kpi.past.note", 2, "지표 값을 단순히 견준 것으로 통계 검정을 하지 않았으며, 차이를 사업의 효과로 단정할 수 없음"),
+      ]);
+      const older = past.earlier.map((e, i) => ({ name: e.name, i: i + 1 })).filter(e => E.results.some(r => Number.isFinite(r.pastActuals?.[e.i]))).reverse();
+      push({ type: "table", caption: "지난 조사 대비 성과지표 실적", compact: older.length > 1,
+        columns: [{ weight: 2.6, align: "LEFT" }, ...older.map(() => ({ weight: 1.1 })), { weight: 1.1 }, { weight: 1.1 }, { weight: 1 }, { weight: 1 }],
+        rows: [["성과지표", ...older.map(e => e.name), past.name, "이번 조사", "차이", "이번 목표"].map(cellH), ...cmp.filter(({ r }) => r.pastActuals?.some(Number.isFinite)).map(({ r, c }) => [{ text: r.name, align: "LEFT" }, ...older.map(e => kpiPastText(r, r.pastActuals[e.i])), kpiPastText(r, r.pastActuals[0]), kpiActualValue(r), { text: c ? kpiDiffText(r, c.diff) : "-", bold: true }, kpiTarget(r)])],
+        notes: [`주: 지난 실적은 지난 응답을 이번과 같은 문항·척도·계산식으로 다시 계산한 값임. 차이 = 이번 조사 - ${past.name}`,
+          typed.length && `담당자가 적은 전년 실적을 쓴 지표: ${typed.map(x => q(x.r.name)).join(", ")}`,
+          cmp.some(x => !x.r.pastActuals?.some(Number.isFinite)) && "지난 조사에서 같은 조건으로 계산할 수 없는 지표는 표에서 뺌"].filter(Boolean) });
+    }
   }
 
   // ───── Ⅳ. 사전·사후 성과 변화 ─────
@@ -619,6 +645,11 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     const s100 = overall ? overall.score100 : tot.score100;
     ev.push(B("ev.sat", 1, `(만족도) ${overall ? "전반적 만족도" : "만족도"}는 100점 환산 ${f2(s100)}점으로 ${levelWord(s100, t)}임`));
   }
+  const pastTested = (past?.rows || []).filter(r => Number.isFinite(sigP(r))), pastDown = pastTested.filter(r => isSig(r) && r.diff100 < 0);
+  if (pastTested.length) {
+    const nUp = pastTested.filter(r => isSig(r) && r.diff100 > 0).length;
+    ev.push(B("ev.past", 1, `(지난 조사 대비) 검정한 문항 ${pastTested.length}개 중 ${nUp || pastDown.length ? `지난 조사보다 유의하게 높은 문항 ${nUp}개, 낮은 문항 ${pastDown.length}개임` : "유의한 차이가 확인된 문항은 없음"}${past.profiles.rows.some(r => isSig(r)) ? ". 응답자 구성이 달라져 점수 차이에 그 영향이 섞여 있을 수 있음" : ""}`));
+  }
   if (!ev.length) ev.push(B("ev.none", 1, "성과지표·사전사후 비교·만족도 점수가 없어 종합 수준을 판단하지 않음. 앞 장의 응답 현황과 의견을 함께 살펴볼 필요가 있음"));
   bullets(ev);
 
@@ -628,6 +659,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   outlook.declined.forEach(i => imp.push(B(`imp.down.${i.pairKey}`, 1, `${q(i.label)}: 사전보다 유의하게 낮아져(${signed(i.diff)}점) 원인 점검과 관련 활동 재검토 필요`)));
   outlook.droppedNoTest.forEach(i => imp.push(B(`imp.down.${i.pairKey}`, 1, `${q(i.label)}: 응답자 점수가 모두 같은 폭으로 낮아져(${signed(i.diff)}점) 원인 점검 필요`)));
   if (outlook.allDeclined && !outlook.declined.length) imp.push(B("imp.down.all", 1, `참여 전후 전체 점수가 유의하게 낮아져(${signed(ALLP.diff)}점) 원인 점검 필요`));
+  pastDown.forEach(r => imp.push(B(`imp.past.${r.key}`, 1, `${q(r.label)}: 지난 조사보다 유의하게 낮아(${signed(r.diff100)}점, 100점 환산) 원인 점검과 운영 변화 확인 필요`)));
   const used = new Set();
   if (kpiOn) E.results.filter(r => r.judgment === "미달성").forEach(r => imp.push(B(`imp.kpi.${r.id}`, 1, `${q(r.name)} 목표 미달성(${Number.isFinite(r.rate) ? `달성률 ${kpiRateText(r, t)}` : kpiRateText(r, t)}): 원인 분석을 통한 운영 방식 보완 및 차년도 목표 재설정 검토`)));
   (A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").forEach(p => { used.add(p.key); imp.push(B(`imp.ipa.${p.key}`, 1, `${q(p.label)}: 전반 만족도와의 관련성이 높으나 만족도(${f2(p.performance)}점)가 상대적으로 낮아 우선 개선 필요`)); });
