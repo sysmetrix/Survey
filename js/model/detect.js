@@ -12,6 +12,17 @@ const TIMESTAMP_RE = /타임스탬프|timestamp|응답\s*일시|제출\s*일시|
 const ID_RE = /^\s*(id|#|no\.?|번호|순번|연번|학번|참여자\s*(번호|코드|id)|응답자\s*(번호|id)|고유\s*번호|(설문지?|사례|접수|일련)\s*번호|응답자|(강사|학생|기관|참가자)\s*코드|식별\s*번호|관리\s*번호|submission\s*id|respondent\s*id|response\s*id|network\s*id|token|response\s*type)\s*$/i;
 const WEAK_ID_RE = /^\s*응답자\s*$|network\s*id|token|response\s*type/i; // 이름만으로는 ID 라고 볼 수 없는 메타 열(고유값일 때만 ID)
 const PII_RE = /이름|성명|성함|실명|닉네임|별명|(참여자|참가자|학생|응답자|신청자|청소년|아동|자녀|보호자|학부모)\s*명(?![가-힣])|^\s*보호자\s*$|연락처|전화|휴대|핸드폰|뒷\s*번호|이메일|전자\s*메일|^\s*반\s*[\/·,]\s*번호|e-?mail|메일\s*주소|주소|생년월일|카카오/i;
+/**
+ * 제목에 '휴대폰'·'전화'·'이름'이 있어도 연락처나 이름을 적는 칸이 아닌 문항("휴대폰을 내려놓고 잠들기까지 몇 분", "전화 상담이 친절했다").
+ * 답이 작은 숫자뿐이거나, 제목이 물음·의견이면서 같은 답이 되풀이되고 연락처처럼 생긴 답이 없을 때만 그렇게 본다
+ */
+function notPersonal(h, values) {
+  if (/번호|뒷\s*자리|생년월일|아이디/.test(h)) return false;
+  const v = values.map(x => String(x).trim());
+  if (v.every(x => /^\d{1,3}(\.\d+)?\s*(점|분|시간|회|번)?$/.test(x))) return true;
+  if (v.some(x => x.replace(/\D/g, "").length >= 7 || x.includes("@"))) return false;
+  return v.length >= 10 && new Set(v).size <= Math.min(12, v.length * 0.4) && !/이름|성명|성함|실명|닉네임|별명|주소/.test(h) && (OPINION_RE.test(h) || QUESTION_RE.test(h) || /시간|정도|이유|용도/.test(h));
+}
 /** '동아리 이름'·'학교명'은 사람 이름이 아니다 */
 const ORG_NAME_RE = /(동아리|학교|학원|기관|센터|단체|프로그램|강좌|시설|활동)\s*(의\s*)?(이름|명)/;
 /** 개인정보·촬영 동의 문항과 입력 담당자용 열 */
@@ -46,7 +57,7 @@ const MULTI_RE = /복수\s*(응답|선택|체크)|중복\s*(응답|선택|체크
 const OPEN_RE = /자유|적어|써\s*주|작성(?!자)|의견|건의|소감|제안|느낀\s*점|(좋았던|바라는|바랐던|아쉬운|아쉬웠던|불편한|개선할|개선이\s*필요한)\s*(점|사항|것|부분)|개선\s*(점|사항)|하고\s*싶은\s*(말|이야기)/;
 /** 고른 답으로 대상을 나누기보다 답의 비율을 보는 문항('가장 좋았던 활동', '재참여 의향', '어떻게 알게 되었나요') */
 const CHOICE_ASK_RE = /가장|제일|순위|필요|고칠|바꿀|의향|이유|희망|원하|선호|싶|알게|재참여|다시\s*참여|또\s*참여/;
-const TRAIT_WORD_RE = /어떤\s*분|성별|학년|나이|연령|지역|거주|사는|학교|학급|소속|신분|직업|직급|학력|전공|유형|횟수|몇|경험|적이|여부|유무|참여한\s*프로그램/;
+const TRAIT_WORD_RE = /어떤\s*분|성별|학년|나이|연령|지역|거주|사는|학교|학급|소속|신분|직업|직급|학력|전공|유형|횟수|몇|경험|적이|어디(에)?서\s*(오|왔)|여부|유무|참여한\s*프로그램/;
 const QUESTION_RE = /어떤|무엇|어떻게|어디|왜|나요|까요|습니까|[?？]\s*$/;
 const isChoiceHeader = h => !isDemogHeader(h) && (CHOICE_ASK_RE.test(h) || (QUESTION_RE.test(h) && !TRAIT_WORD_RE.test(h)));
 /** 정해 둔 보기에서 고른 답인가 — 되풀이되는 몇 가지 답이 대부분을 차지한다(‘기타’에 직접 쓴 답이 조금 섞여도 됨) */
@@ -130,6 +141,29 @@ export function shortLabel(header, { keepTime = false } = {}) {
   return h.length > 300 ? h.slice(0, 299) + "…" : h;
 }
 
+const PICK_RE = /^(.{2,}?)\s*(?:(?:최대\s*)?(?:\d+|한|두|세)\s*(?:개|가지)\s*(?:까지|만|씩)?)?\s*(?:을|를)?\s*(?:(?:모두|전부|하나만|(?:최대\s*)?\d+\s*(?:개|가지)\s*(?:까지|만|씩)?)\s*)?(?:선택|체크|표시|골라|고르|눌러)\s*(?:하여|해)?\s*(?:주\s*(?:세요|십시오)|주시기\s*바랍니다|하세요|하십시오|세요|십시오)\s*[.!]?$/;
+const NOTE_RE = /\s*[(\[]\s*(?:보기\s*(?:는\s*)?\d+\s*번과\s*(?:같음|동일)|\d{1,3}\s*점(?:\s*(?:만점|척도))?|(?:최대\s*)?\d+\s*(?:개|가지)\s*(?:이내|까지)?(?:\s*선택)?)\s*[)\]]\s*$/;
+/**
+ * 표와 그래프에 쓸 이름에서 응답 방법 안내를 뺀다: 척도 설명 "(1점: 전혀 아니다 ~ 5점: 매우 그렇다)", "(100점 만점)", "…을 모두 골라 주세요"
+ * 원래 제목은 header 에 그대로 남는다
+ */
+export function tidyLabel(label, role) {
+  let s = String(label);
+  if (["likert", "nps"].includes(role)) {
+    s = s.replace(/\s*[(\[]([^()[\]]*)[)\]]\s*$/, (m, inner) => (headerScale(inner)?.text || SCALE_NOTE_RE.test(` ${m.trim()}`) ? "" : m)).replace(NOTE_RE, "");
+    // 괄호 없이 뒤에 붙은 척도: "답답했던 정도 1(전혀)~10(아주 많이)", "잡무만 시켰다 1~5 (5 매우 그렇다)"
+    s = s.replace(/\s+\d{1,2}\s*(?:\([^()]*\))?\s*[~∼–-]\s*\d{1,3}\s*점?\s*(?:\([^()]*\))?\s*$/, "");
+  } else if (["single", "multi", "demographic"].includes(role)) {
+    const t = s.replace(NOTE_RE, "").match(PICK_RE)?.[1]?.trim();
+    // "해당되는 것을 모두 선택하세요"만 남거나 앞 문장이 따로 있으면 그대로 둔다
+    if (t && t.length >= 3 && !/[.?？]\s|것$|항목$|보기$/.test(t)) s = t;
+  }
+  // "숙소은(는) 어땠나요" — 받침에 맞는 조사 하나만 남긴다
+  s = s.replace(/([가-힣])(은\(는\)|이\(가\)|을\(를\))/g, (_, c, p) => c + ((c.charCodeAt(0) - 0xac00) % 28 ? p[0] : p[2]));
+  s = s.replace(/\s*[?？]\s*$/, "").trim();
+  return s.length >= 2 ? s : String(label);
+}
+
 /** 구글폼 그리드 헤더의 상위 질문 (영역 후보) */
 export function gridParent(header) {
   const g = String(header ?? "").match(/^(.*?)\s*\[([^\]]+)\]\s*$/);
@@ -195,7 +229,7 @@ export function detectColumn(header, values) {
   if (ID_RE.test(h) && (distinct.size >= n * 0.9 || !WEAK_ID_RE.test(h))) return distinct.size >= n * 0.9
     ? { role: "id", confidence: 0.95, reason: "ID 열 이름·고유값" }
     : { role: "id", confidence: 0.75, reason: `ID 열 이름 · 중복값 ${n - distinct.size}건 확인 필요` };
-  if (PII_RE.test(h) && !ORG_NAME_RE.test(h) && !matchLabelSet(nonBlank)) return { role: "ignore", pii: true, confidence: 0.9, reason: "개인정보 추정 열 (매칭키로 사용 가능)" };
+  if (PII_RE.test(h) && !ORG_NAME_RE.test(h) && !matchLabelSet(nonBlank) && !notPersonal(h, nonBlank)) return { role: "ignore", pii: true, confidence: 0.9, reason: "개인정보 추정 열 (매칭키로 사용 가능)" };
 
   // '복수응답·모두 선택' 문항은 "1, 3" 같은 숫자 코드라도 척도로 읽지 않는다
   const delimiter = pickDelimiter(nonBlank), tokens = nonBlank.flatMap(v => splitMulti(v, delimRe(delimiter)));
@@ -269,22 +303,30 @@ function withHeaderScale(h, det, values) {
 }
 
 /** '지루했다'·'쉽게 포기한다'처럼 그렇다고 답할수록 좋지 않은 뜻인 문항 */
-const NEG_STATE = /지루(?!할\s*틈)|따분|힘들|힘듦|힘든\s*(편|정도)|벅찼|벅차|빡빡|무리(였|이)|번거[롭로]|(서류|업무)[가는이]\s*많|잡무|혼자라고|(길|오래)\s*기다|기다[리린][가-힣\s]*(길|오래)|(문제|불만)[이가]\s*(잦|많았)|일이\s*잦|쉴\s*틈이?\s*없|어려웠|어렵(다|게\s*느|나요|습니까|고)|어려움을\s*(느|겪)|불편|부담|외롭|외로[운웠움]|불안|우울|스트레스|짜증|피곤|지[치쳤쳐](다|는|었|고|$)|포기(하|한|해)|그만\s*(두고|하고|둘)|걱정|무섭|무서[웠운워]|두렵|답답|불쾌|소외|무시(당|하|한|받)|후회|실망|불공평|불친절|복잡(했|하|한)|헷갈|산만|싫|귀찮|시끄러|부족(했|하|함)|(재미|흥미|관심)(가|는|도)?\s*없|도움이\s*(안|되지\s*않)|잠들기\s*어려|잠을\s*(잘\s*)?못|못\s*(했|한)다|너무\s*(길|짧|많|적|빨|빠|느|어려|어렵|더|춥|추|시끄|좁|비싸|멀)/;
-const NOT_NEG = /줄[어었이]|줄(고|게)|덜\s|감소|해소|극복|이겨|견[디뎌]|참(고|을|아)|참았|사라|벗어|이해(할|한|해|하[게고려])|대처|해결|관리[할하]|조절|도와|돕|나아|예방|풀(렸|리|어|었|수)|수\s*있|(어도|더라도|해도|지만)|걱정해\s*(주|준)|(불편|부족|어려운|힘든)\s*(사항|점|친구|이웃|사람|부분)|없[었다이어애음는]|않/;
+const NEG_STATE = /미룬다|미루(는\s*편|게\s*된|었다)|미뤘|실패(한다|했다|하는\s*편)|(다툰|싸운)\s*적|다퉜|자주\s*(다툰|싸운)다|지루(?!할\s*틈)|따분|힘들|힘듦|힘든\s*(편|정도)|벅찼|벅차|빡빡|무리(였|이)|번거[롭로]|(서류|업무)[가는이]\s*많|잡무|혼자라고|(길|오래)\s*기다|기다[리린][가-힣\s]*(길|오래)|(문제|불만)[이가]\s*(잦|많았)|일이\s*잦|쉴\s*틈이?\s*없|어려웠|어렵(다|게\s*느|나요|습니까|고)|어려움을\s*(느|겪)|불편|부담|외롭|외로[운웠움]|불안|우울|스트레스|짜증|피곤|지[치쳤쳐](다|는|었|고|$)|포기(하|한|해)|그만\s*(두고|하고|둘)|걱정|무섭|무서[웠운워]|두렵|답답|불쾌|소외|무시(당|하|한|받)|후회|실망|불공평|불친절|복잡(했|하|한)|헷갈|산만|싫|귀찮|시끄러|부족(했|하|함)|(재미|흥미|관심)(가|는|도)?\s*없|도움이\s*(안|되지\s*않)|잠들기\s*어려|잠을\s*(잘\s*)?못|못\s*(했|한)다|너무\s*(길|짧|많|적|빨|빠|느|어려|어렵|더|춥|추|시끄|좁|비싸|멀)/;
+const NOT_NEG = /줄[어었]|줄이(?!\s)|줄(고|게)|덜\s|감소|해소|극복|이겨|견[디뎌]|참(고|을|아)|참았|사라|벗어|이해(할|한|해|하[게고려])|대처|해결|관리[할하]|조절|도와|돕|나아|예방|풀(렸|리|어|었|수)|수\s*있|(어도|더라도|해도|지만)|걱정해\s*(주|준)|(불편|부족|어려운|힘든)\s*(사항|점|친구|이웃|사람|부분)|없[었다이어애음는]|않/;
 export function isNegativeItem(text) {
   let s = halfWidth(text);
   if (/(재미|흥미|관심)(가|는|도)?\s*없|쉴\s*(틈|시간)이?\s*없었?다|도움이\s*(안|되지\s*않)/.test(s) && !/않(지|은\s*것은)|없지\s*않/.test(s)) return true;
-  s = s.replace(/(이유|까닭)\s*없이|할\s*일이\s*없[어고]/g, "");
+  s = s.replace(/(이유|까닭)\s*없이|할\s*일이\s*없[어고]/g, "")
+    // "말이 통하지 않아 답답했다": 앞의 '않아·없어'는 까닭이고 뒤의 말이 문항의 뜻이다
+    .replace(/[가-힣]+지\s*(않|못해)아?서?\s+(?=(답답|힘들|불편|불안|외로|외롭|어려웠|지쳤|지루|속상|걱정))|없어서?\s+(?=(답답|힘들|불편|불안|외로|외롭|어려웠|지쳤|지루|속상|걱정))/g, "");
   return NEG_STATE.test(s) && !NOT_NEG.test(s);
 }
+/** 제목 끝의 척도 설명 "(1=전혀 동의하지 않음, 7=전적으로 동의함)", "1(전혀)~10(아주 많이)" — 그 안의 '않음'·'없음'은 문항의 뜻이 아니다 */
+const SCALE_NOTE_RE = /\s*[(\[]\s*\d{1,2}\s*점?\s*[=:.]?\s*([가-힣][가-힣\s]*?)\s*[,~∼–/-]+\s*\d{1,2}\s*점?\s*[=:.]?\s*([가-힣][가-힣\s]*?)\s*[)\]]\s*$|\s+\d{1,2}\s*\(([^()]*)\)\s*[~∼–-]\s*\d{1,2}\s*\(([^()]*)\)\s*$/;
+
 /** 점수를 뒤집어야 높은 점수가 좋은 뜻이 되는가: "best-first"(제목에 1점이 가장 좋다고 적힘) | "negative"(부정적으로 묻는 문항) | null */
 export function directionOf(col) {
   const h = String(col.header ?? ""), family = LABEL_SETS.find(s => s.id === col.labelSetId)?.family, hs = headerScale(h), rest = hs?.text ? halfWidth(h).replace(hs.text, " ") : h;
   if (/역\s*코딩|reverse[\s_-]*coded|recoded/i.test(h)) return null;
+  const note = rest.match(SCALE_NOTE_RE), from = note?.[1] ?? note?.[3] ?? "", to = note?.[2] ?? note?.[4] ?? "";
+  // 낮은 쪽이 '전혀·없음·아니다'이고 높은 쪽이 '매우·많이·동의'일 때만 설명을 떼고 문항의 뜻을 본다
+  const text = note && /전혀|없|않|아니/.test(from) && /매우|아주|많이|전적|정말|동의함|그렇|항상/.test(to) && !/전혀|않|아니/.test(to) ? rest.replace(SCALE_NOTE_RE, "") : rest;
   const best = !col.labelSetId && !!hs?.bestFirst;
   // 만족도·도움·우수로 답한 문항은 문항 이름이 부정적이어도 답 자체가 좋고 나쁨을 나타낸다
   const agree = family ? /^(agree|freq)/.test(family) : !hs?.low || /그렇|아니|아님|않|동의|자주|없|항상|낮|높|전혀|많이|심함|심하/.test(hs.low + hs.high);
-  const negative = agree && (isNegativeItem(shortLabel(rest)) || isNegativeItem(gridParent(rest) || ""));
+  const negative = agree && (isNegativeItem(shortLabel(text)) || isNegativeItem(gridParent(text) || ""));
   return best === negative ? null : best ? "best-first" : "negative";
 }
 

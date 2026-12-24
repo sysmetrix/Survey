@@ -125,6 +125,8 @@ export function resolveTarget(ref, codebook, metric = "") {
     const cand = codebook.columns.filter(c => roles.includes(c.role) && (!choice || codebook.design !== "prepost-sheets" || c.sheet === codebook.responseSheets?.[1]));
     let hits = cand.filter(c => normKey(c.label) === k || normKey(c.header) === k || c.pairKey === k);
     if (!hits.length) hits = cand.filter(c => normKey(c.label).includes(k) || c.pairKey?.includes(k));
+    // 이름을 줄이기 전에 적어 둔 지표: 원래 제목의 일부로 찾는다
+    if (!hits.length) hits = cand.filter(c => normKey(c.header).includes(k));
     const logicalItems = new Set(hits.map(c => c.pairKey || c.key));
     if (logicalItems.size > 1) missing.push(`${nm} (동일·유사 문항명 여러 개: 문항을 직접 선택하세요)`);
     else if (hits.length) hits.forEach(c => ids.push(c.key)); else missing.push(nm);

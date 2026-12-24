@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { headerScale, isNegativeItem, parseTime, detectColumn } from "../../js/model/detect.js";
+import { headerScale, isNegativeItem, parseTime, detectColumn, directionOf } from "../../js/model/detect.js";
 import { buildCodebook, lintCodebook, sameAnswers, answerKey } from "../../js/model/codebook.js";
 import { buildSurvey } from "../../js/model/survey.js";
 import { analyzeSurvey } from "../../js/analysis/run.js";
@@ -24,8 +24,8 @@ test("제목에 적힌 척도를 읽는다", () => {
 });
 
 test("부정적으로 묻는 문항만 가려낸다", () => {
-  for (const h of ["활동이 지루했다", "상담이 부담스러웠다", "쉽게 포기한다", "외롭다고 느꼈다", "수업 진도가 너무 빨라 따라가기 어려웠다", "재미가 없었다", "일정이 빡빡해서 쉴 틈이 없었다", "신청하러 직접 가는 것이 번거롭다", "줄 서서 기다리는 시간이 길었다"]) assert.ok(isNegativeItem(h), h);
-  for (const h of ["스트레스가 줄었다", "지루하지 않았다", "어려운 일이 있어도 포기하지 않는다", "불안을 조절할 수 있다", "친구의 고민을 이해한다", "힘들어도 끝까지 한다", "프로그램이 즐거웠다", "불편한 점이 없었다", "기다리는 시간이 길지 않았다", "배운 일이 많았다", "봉사 시간이 길어 좋았다"]) assert.ok(!isNegativeItem(h), h);
+  for (const h of ["활동이 지루했다", "상담이 부담스러웠다", "쉽게 포기한다", "외롭다고 느꼈다", "수업 진도가 너무 빨라 따라가기 어려웠다", "재미가 없었다", "일정이 빡빡해서 쉴 틈이 없었다", "신청하러 직접 가는 것이 번거롭다", "줄 서서 기다리는 시간이 길었다", "해야 할 숙제를 미룬다", "그만하려고 할 때마다 실패한다", "가족과 다툰 적이 있다", "말이 통하지 않아 답답했다", "쉴 곳이 없어서 불편했다", "줄이 길어 불편"]) assert.ok(isNegativeItem(h), h);
+  for (const h of ["스트레스가 줄었다", "지루하지 않았다", "어려운 일이 있어도 포기하지 않는다", "불안을 조절할 수 있다", "친구의 고민을 이해한다", "힘들어도 끝까지 한다", "프로그램이 즐거웠다", "불편한 점이 없었다", "기다리는 시간이 길지 않았다", "배운 일이 많았다", "봉사 시간이 길어 좋았다", "실패해도 다시 도전한다", "할 일을 미루지 않는다", "친구와 다툰 적이 없다", "말이 통하지 않아 답답하지는 않았다", "어렵지 않아 좋았다", "불편을 줄이려고 노력한다", "다퉈도 먼저 사과할 수 있다"]) assert.ok(!isNegativeItem(h), h);
 });
 
 test("부정 문항은 뒤집고 알리며, 이미 뒤집힌 점수로 보이면 그대로 둔다", () => {
@@ -107,4 +107,13 @@ test("만족을 묻지 않은 설문은 만족도라 부르지 않고, 물음형
   assert.equal(byLabel("성별"), "성별에 따른"); assert.equal(byLabel("어떻게 알게 되었나요"), "‘어떻게 알게 되었나요’ 응답별");
   assert.equal(detectColumn("귀하의 성별은?", ["남", "여", "남"]).role, "demographic");
   assert.equal(make(["귀하의 성별은?"], [["남"], ["여"], ["남"]]).cb.columns[0].label, "성별");
+});
+
+test("척도 설명 속의 '않음·없음'은 문항의 뜻으로 보지 않는다", () => {
+  const d = (h, max) => directionOf({ header: h, scale: { min: 1, max } });
+  assert.equal(d("연속 수강은 신체적으로 무리였다 (1=전혀 동의하지 않음, 7=전적으로 동의함)", 7), "negative");
+  assert.equal(d("언어가 통하지 않아 답답했던 정도 1(전혀)~10(아주 많이)", 10), "negative");
+  assert.equal(d("자리 때문에 불편했던 정도 (0 없음 ~ 5 매우 심함)", 5), "negative");
+  assert.equal(d("바로 적용할 수 있었다 (1=전혀 동의하지 않음, 7=전적으로 동의함)", 7), null);
+  assert.equal(d("지루하지 않았다 (1=전혀 동의하지 않음, 7=전적으로 동의함)", 7), null);
 });
