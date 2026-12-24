@@ -103,6 +103,6 @@ export function recodeMulti(col, rawValues) {
 export function recodeColumn(col, rawValues) {
   if (["likert", "nps", "numeric"].includes(col.role)) return { kind: "number", ...recodeNumeric(col, rawValues) };
   if (col.role === "multi") return { kind: "multi", ...recodeMulti(col, rawValues) };
-  if (["demographic", "text", "id", "timestamp"].includes(col.role)) return { kind: "string", ...recodeCategory(col, rawValues) };
+  if (["demographic", "single", "text", "id", "timestamp"].includes(col.role)) return { kind: "string", ...recodeCategory(col, rawValues) };
   return { kind: "none", values: rawValues.map(() => null), missing: rawValues.length, invalid: 0 };
 }

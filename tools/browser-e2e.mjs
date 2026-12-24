@@ -474,6 +474,20 @@ try {
   await shot('11-login-closed');
   results.push('간편 KPI: 목적 필터·목표 미설정·명시적 문항 선택·개선 과제·모바일 캡처 OK / 로그아웃 뒤 관리자 경로 차단(로그인 종료 안내) OK '+JSON.stringify(guided));
 
+  // 보기에서 고르는 문항: 예전에 주관식으로 읽은 작업은 단추로 바꾸고, 보기별 비율이 보고서와 발표에 실린다
+  await evaluate(`(async () => { const m = await import('./js/ui/store.js'); const act = ['직업 체험', '직업 체험', '멘토링', '캠프'];
+    m.loadDataset({ fileName: '선택형.xlsx', source: 'file', sheets: [{ name: '응답', headers: ['성별', '가장 좋았던 활동은 무엇인가요?', '만족한다', '유익했다'], rows: Array.from({ length: 60 }, (_, i) => [i % 2 ? '남' : '여', act[i % 4], 3 + i % 3, 2 + i % 4]) }] });
+    const c = m.state.codebook.columns[1]; c.role = c.auto.role = 'text'; m.invalidate(); location.hash = '#/load'; })()`, true);
+  await sleep(300);
+  await evaluate(`location.hash = '#/setup'`);
+  await waitFor(`!!document.querySelector('[data-act="choice-apply"]')`);
+  await evaluate(`document.querySelector('[data-act="choice-apply"]').click()`);
+  await waitFor(`!document.querySelector('[data-act="choice-apply"]')`);
+  await evaluate(`location.hash = '#/dash/' + encodeURIComponent('선택 문항 분석')`);
+  await waitFor(`!!document.querySelector('.paper.view svg') && document.querySelector('.paper.view table')?.textContent.includes('직업 체험')`);
+  await shot("5f-choice");
+  if (!await evaluate(`import('./js/ui/store.js').then(m => m.deckSlides().some(s => s.id === 'choice-s0c1'))`, true)) throw new Error("선택 문항이 발표 자료에 없음");
+  results.push("선택형 문항 OK (주관식으로 읽은 문항 바꾸기, 보고서 표·그래프, 발표)");
   }
 
   if (part("a11y")) {

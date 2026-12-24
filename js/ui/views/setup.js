@@ -1,7 +1,7 @@
 // ② 데이터 설정 화면: 설계·열 역할·척도·역문항·영역·사전사후 짝·매칭·불성실응답
 import { state, compute, invalidate, chooseDataSheet, carryStatus, linkCarriedColumn, restartWithoutCarry } from "../store.js";
 import { pastActions } from "../past-compare.js";
-import { ROLES, normKey } from "../../model/detect.js";
+import { ROLES, normKey, multiOptions } from "../../model/detect.js";
 import { DESIGN_LABELS, rawColumn, dataSheetCandidates } from "../../model/codebook.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "../../model/label-sets.js";
 import { unmappedValues } from "../../model/recode.js";
@@ -217,6 +217,7 @@ export function render() {
     const summary = (() => {
       if (numeric) return [`${c.scale?.min ?? "?"}~${c.scale?.max ?? "?"}점`, c.time === "pre" ? "사전" : c.time === "post" ? "사후" : "시점 없음", c.domain ? domainName(c.domain) : "", c.reverse ? "점수 반대" : "", c.isOverall ? "대표 만족" : ""].filter(Boolean);
       if (c.role === "demographic") return ["대상별 비교에 사용"];
+      if (c.role === "single") return ["보기별 비율로 정리"];
       if (c.role === "id") return ["응답자 연결에 사용"];
       if (c.role === "ignore") return ["분석·보고서에서 제외"];
       return ["점수 계산 없이 분류"];
@@ -233,6 +234,7 @@ export function render() {
   const unmappedWarn = unmappedCols.length ? `<li>${levelBadge("error")} 점수로 바뀌지 않은 응답이 있는 문항 ${unmappedCols.length}개: ${unmappedCols.slice(0, 4).map(u => `${esc(u.c.label)}(${u.n}건)`).join(", ")}${unmappedCols.length > 4 ? " 등" : ""} — 아래 표의 <b>보기 점수</b>에서 문구별 점수를 지정하세요(지정 전에는 무응답으로 처리).</li>` : "";
   const missCands = cb.columns.map(c => ({ c, codes: pendingMissing(c) })).filter(x => x.codes.length);
   const missingWarn = missCands.length ? `<li>${levelBadge("warn")} 결측 코드 후보가 있는 문항 ${missCands.length}개: ${missCands.slice(0, 4).map(x => `${esc(x.c.label)}(${x.codes.map(esc).join(", ")})`).join(", ")}${missCands.length > 4 ? " 등" : ""} — 열 설정의 <b>결측 코드</b>에 지정하세요(지정 전에는 점수로 바뀌지 않은 응답으로 보고 무응답 처리). <button class="btn sm" data-act="missing-apply-suggest">결측 코드로 지정</button></li>` : "";
+  const choiceWarn = r.choiceHints.length ? `<li>${levelBadge("info")} 보기에서 고르는 문항으로 보이는 문항 ${r.choiceHints.length}개: ${r.choiceHints.slice(0, 4).map(x => `${esc(x.label)}(${ROLES[x.from]} → ${ROLES[x.role]})`).join(", ")}${r.choiceHints.length > 4 ? " 등" : ""} — 바꾸면 의견 분류나 대상별 비교 대신 보기별 비율을 싣습니다. <button class="btn sm" data-act="choice-apply">이 역할로 바꾸기</button></li>` : "";
   const reviewCache = new Map(); // 한 번 그릴 때 문항마다 열 전체를 여러 번 훑지 않도록
   const needsReview = c => { if (!reviewCache.has(c.key)) reviewCache.set(c.key, checkReview(c)); return reviewCache.get(c.key); };
   const checkReview = c => (c.detected?.confidence ?? 1) < .7 || c.labelAmbiguous || c.pii || pendingMissing(c).length > 0 || (["likert", "nps"].includes(c.role) && unmappedValues(c, rawColumn(state.dataset, c)).length > 0);
@@ -295,7 +297,7 @@ export function render() {
   })() : `<div class="empty-inline"><div><b>설정할 문항이 없습니다</b><p class="small muted">다른 필터를 선택해 주세요.</p></div></div>`;
   // 연결 구조 화면도 빠른 설정과 같은 말로 보여 줘 두 화면의 의미가 어긋나지 않게 한다.
   columnWorkspace = columnWorkspace
-    .replace('<div class="column-edit-grid">', '<div class="role-guide"><b>분석 역할은 결과에 이 열을 쓰는 방법입니다.</b><span>점수로 읽을 문항은 ‘척도 문항’, 대상별 차이를 볼 정보는 ‘응답자 특성’, 보고서에 쓰지 않을 열은 ‘분석 제외’를 고르세요.</span></div><div class="column-edit-grid">')
+    .replace('<div class="column-edit-grid">', '<div class="role-guide"><b>분석 역할은 결과에 이 열을 쓰는 방법입니다.</b><span>점수로 읽을 문항은 ‘척도 문항’, 대상별 차이를 볼 정보는 ‘응답자 특성’, 보기에서 하나를 고른 의견은 ‘선택형’, 보고서에 쓰지 않을 열은 ‘분석 제외’를 고르세요.</span></div><div class="column-edit-grid">')
     .replace("분석 영역<input", "같이 묶어 볼 주제 (선택)<small>같은 주제를 묻는 문항이 2개 이상일 때만 같은 이름을 입력합니다. 한 문항만 분석하면 비워 두세요.</small><input")
     .replace('placeholder="영역 없음"', 'placeholder="예: 참여 경험"')
     .replace("점수 방향을 반대로 계산", "부정 문항일 때만 선택합니다.")
@@ -355,7 +357,7 @@ export function render() {
       <div><span>분석 응답자</span><b>${sv.n}명</b></div>
     </div>
     <section class="setup-design" aria-labelledby="design-title"><div class="setup-design-head"><span class="eyebrow">조사 방식</span><h2 id="design-title">응답을 어떻게 받았나요?</h2><p>선택에 따라 사전·사후 변화 분석과 응답자 연결 방법이 달라집니다. 확실하지 않으면 ‘단일 시점 조사’로 시작하세요.</p></div><div class="design-choice-list" role="radiogroup" aria-label="조사 방식">${designChoices}</div></section>
-    ${r.codebookWarnings.length || unmappedWarn || missingWarn ? `<ul class="warnings">${unmappedWarn}${missingWarn}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
+    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn ? `<ul class="warnings">${unmappedWarn}${missingWarn}${choiceWarn}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
   </section>
 
   ${sheetCandidates.length > 1 ? `<section class="card">
@@ -594,7 +596,7 @@ export const actions = {
       if (c.role === "demographic" && c.detected?.yearKind && c.yearScheme === undefined) c.yearScheme = DEFAULT_YEAR_SCHEME[c.detected.yearKind];
       if (["likert", "nps"].includes(c.role) && !c.scale) c.scale = c.role === "nps" ? { min: 0, max: 10 } : { min: 1, max: 5 };
       if (c.role === "likert") autoMapLabels(c);
-      if (c.role === "multi" && !c.options) c.options = [];
+      if (c.role === "multi" && !c.options?.length) c.options = multiOptions(rawColumn(state.dataset, c));
     } else if (f === "min" || f === "max") {
       const v = Number(el.value);
       c.scale = { ...(c.scale || { min: 1, max: 5 }), [f]: Number.isFinite(v) ? v : c.scale?.[f] };
@@ -615,6 +617,11 @@ export const actions = {
       if (c.time && cb.design === "single") cb.design = "prepost-wide";
     }
     invalidate(); refresh();
+  },
+  "choice-apply": () => {
+    const hints = compute().choiceHints;
+    for (const x of hints) { const c = colByKey(x.key); c.role = x.role; if (x.options) { c.options = x.options; c.delimiter = ","; } }
+    invalidate(); toast(`문항 ${hints.length}개의 역할을 바꿨습니다. Ctrl+Z로 되돌릴 수 있습니다.`, "ok", 5000); refresh();
   },
   "col-reset": el => {
     const cb = state.codebook;
