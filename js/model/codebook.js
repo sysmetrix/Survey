@@ -2,7 +2,7 @@
 import { recodeNumeric, isNoAnswer } from "./recode.js";
 import { pearson } from "../stats/correlation.js";
 import { mergeColumn } from "./carry.js";
-import { detectColumn, adoptConstantItems, REVERSE_RE, directionOf, headerScale, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
+import { detectColumn, adoptConstantItems, REVERSE_RE, directionOf, headerScale, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, tidyLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "./label-sets.js";
 import { DEFAULT_YEAR_SCHEME } from "./year-bucket.js";
 import { matchPrePost } from "./prepost.js";
@@ -203,9 +203,10 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
     });
   });
   // "다음 장소가 얼마나 안전하다고 느끼십니까? - 화장실"처럼 앞부분이 같은 척도 문항이 셋 이상이면 뒷부분을 이름으로 쓴다(잘리면 이름이 모두 같아진다)
-  const split = c => (c.role === "likert" && !c.domain ? c.header.match(/^(.{8,}?)\s+[-–:]\s+(.{1,60})$/s) || c.header.match(/^(.{5,}?[?？])\s*[.:]\s*(.{1,60})$/s) : null), stems = new Map();
-  columns.forEach(c => { const m = split(c); if (m) stems.set(m[1], [...(stems.get(m[1]) || []), [c, m[2]]]); });
-  for (const [stem, list] of stems) if (list.length >= 3) list.forEach(([c, row]) => { c.label = shortLabel(row); c.domain = shortLabel(stem); });
+  const split = c => (c.role === "likert" && !c.domain ? c.header.match(/^(.{8,}?)\s+[-–:]\s+(.{1,60})$/s) || c.header.match(/^(.{5,}?[?？])\s*[.:]\s*(.{1,60})$/s) || c.header.match(/^(.{5,}?(?:주십시오|주세요|보세요|하세요|하십시오))\s*[.>:]+\s*(.{2,200})$/s) || c.header.match(/^([^.]{2,20}(?:만족도|평가))\.\s*(\D.{1,60})$/s) || c.header.match(/^(.{8,}?[?？])\s*\(([^()]{4,80})\)\s*$/s) : null), stems = new Map();
+  columns.forEach(c => { const m = split(c); if (m) { const stem = shortLabel(m[1]); stems.set(stem, [...(stems.get(stem) || []), [c, m[2]]]); } });
+  for (const [stem, list] of stems) if (list.length >= 3) list.forEach(([c, row]) => { c.label = shortLabel(row); // '생각을 표시하여 주십시오'처럼 답하는 방법만 적은 앞부분은 영역 이름으로 쓰지 않는다
+    if (!/(세요|십시오)\s*[.!]?$/.test(stem)) c.domain = stem; });
   // '사전 안내가 충분했다'처럼 시점 표시로 보기 어렵고 짝도 없는 문항은 보통 문항으로 되돌린다('사전_…'처럼 표시가 분명한 문항은 그대로)
   if (responseSheets.length === 1) {
     columns.filter(c => c.probeKey && isLooseTime(c.header) && !columns.some(o => o.probeKey === c.probeKey && o.probeTime !== c.probeTime)).forEach(c => {
@@ -220,6 +221,11 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
   harmonizeLabelScales(columns, dataset);
   markGuessedScales(columns);
   setDirections(columns, dataset);
+
+  // 응답 방법 안내를 뺀 이름이 다른 문항과 같아지면 원래 이름을 쓴다
+  const tidy = new Map(columns.map(c => [c, tidyLabel(c.label, c.role)])), place = (c, s) => `${c.sheet}|${c.time}|${s}`, uses = new Map();
+  columns.forEach(c => { const k = place(c, tidy.get(c)); uses.set(k, (uses.get(k) || 0) + 1); });
+  columns.forEach(c => { if (uses.get(place(c, tidy.get(c))) === 1) c.label = tidy.get(c); });
 
   // 사전/사후 시트는 동일 문항명(pairKey)끼리 짝, 척도가 아닌 열도 sheet 기준으로 구분
   const design = inferDesign(columns, responseSheets.length);
