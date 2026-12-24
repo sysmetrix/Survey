@@ -267,7 +267,7 @@ export function updateTextReview(change) {
   Object.assign(state, { hidden: moved.hidden, overrides: moved.overrides, overrideBase: moved.overrideBase });
   const gone = new Set(moved.dropped);
   let review = state.codebook.textReview;
-  for (const x of all) if (gone.has(literalOf(x.text)) && x.quote === 0) review = editReview(review, x.col, x.id, { quote: -1 });
+  for (const x of all) if (gone.has(literalOf(x.text)) && x.quote !== -1) review = editReview(review, x.col, x.id, { quote: -1 });
   if (review !== state.codebook.textReview) { state.codebook.textReview = review; invalidate(); compute(); }
 }
 

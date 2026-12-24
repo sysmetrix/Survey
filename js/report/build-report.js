@@ -475,7 +475,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     choices.forEach(m => {
       const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top?.n);
       push(H(2, m.label));
-      if (top) bullets([B(`${m.one ? "single" : "multi"}.${m.key}`, 1, tied.length > 1 && tied.length === m.options.length ? `${tied.length}개 항목이 ${f1(top.pct)}%(${top.n}명)로 같음` : `${josa(topNames(named, o => String(o.n), o => q(o.option), "항목"), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%(${top.n}명)로 가장 많${m.one ? "음" : "이 선택됨"}`)]);
+      if (top) bullets([B(`${m.one ? "single" : "multi"}.${m.key}`, 1, tied.length > 1 && tied.length === m.options.length ? `${tied.length}개 항목이 ${f1(top.pct)}%(${top.n}명)로 같음` : `${m.options.some(o => o.other && o.n > top.n) ? "기타를 제외하면 " : ""}${josa(topNames(named, o => String(o.n), o => q(o.option), "항목"), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%(${top.n}명)로 가장 많${m.one ? "음" : "이 선택됨"}`)]);
       push({ type: "table", caption: `${m.label}${m.one ? "" : "(복수응답)"}`, unit: "(단위: 명, %)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }], rows: [[cellH("항목"), cellH("응답 수"), cellH("비율")], ...m.options.map(o => [{ text: o.option, align: "LEFT" }, String(o.n), f1(o.pct)])],
         notes: [`주: 비율의 분모는 해당 문항 응답자 ${m.answered}명${m.one ? "" : "(복수응답으로 합계가 100%를 넘을 수 있음)"}`, m.merged && `주: 직접 쓴 답과 한두 명만 고른 항목 ${m.merged}가지는 개인이 드러나지 않도록 ‘기타’로 묶음`].filter(Boolean) });
       if (named.length >= 3) push({ type: "figure", caption: `${m.label} 응답 비율`, chart: { kind: "hbar", data: m.options.slice(0, 12).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, unit: "%", valueFmt: f1 } } });

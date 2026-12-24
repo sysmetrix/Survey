@@ -1,7 +1,7 @@
 // 문항·영역·신뢰도·NPS·복수응답·응답자 특성 분석
 import { describe, frequency, mean, sum } from "../stats/descriptive.js";
 import { cronbachAlpha } from "../stats/reliability.js";
-import { round } from "../core/util.js";
+import { round, maskPII } from "../core/util.js";
 
 /** 평균 → 100점 환산. basis="rounded"면 소수 둘째 자리로 반올림한 평균으로 환산 (보고서에 표시되는 평균과 동일한 반올림) */
 export const score100 = (m, min, max, basis = "exact") => {
@@ -143,12 +143,15 @@ export const OTHER_LABEL = "기타";
  */
 export function tidyOptions(list, answered) {
   const isOther = o => /^기타(\s*$|\s*[:：(,])/.test(o.option);
-  let rare = list.filter(o => isOther(o) || (answered >= 20 && o.who.length <= 2));
-  if (rare.length === list.length || (rare.length === 1 && !isOther(rare[0]))) rare = [];
+  if (list.some(o => o.who.length)) list = list.filter(o => o.who.length);   // 지난 설정에만 있고 이번에 아무도 고르지 않은 보기
+  let rare = list.filter(o => (isOther(o) || (answered >= 20 && o.who.length <= 2)));
+  // 적게 고른 항목이 하나뿐이면 원래 보기일 가능성이 커 그대로 두되, 한 사람이 길게 쓴 글이나 이름이 든 글은 가린다
+  const personal = o => answered >= 20 && o.who.length === 1 && (o.option.replace(/\s/g, "").length >= 10 || maskPII(o.option) !== o.option);
+  if (rare.length === list.length || (rare.length === 1 && !isOther(rare[0]) && !personal(rare[0]))) rare = [];
   const row = (option, who, other) => ({ option, n: who.length, pct: answered ? who.length / answered * 100 : 0, ...(other ? { other: true } : {}) });
   const out = list.filter(o => !rare.includes(o)).map(o => row(o.option, o.who)).sort((a, b) => b.n - a.n);
   if (rare.length) out.push(row(OTHER_LABEL, [...new Set(rare.flatMap(o => o.who))], true));
-  return { options: out, merged: rare.length > 1 ? rare.length : 0 };
+  return { options: out, merged: rare.length > 1 || (rare.length === 1 && !isOther(rare[0])) ? rare.length : 0 };
 }
 
 /** 선택형과 복수응답을 설문지에 나온 순서로 (보고서·발표 공용). one: 하나만 고른 문항 */

@@ -80,7 +80,7 @@ function findTarget(r, keywords) {
 }
 
 /** 선택형·복수응답 문항 목록 */
-const choiceTargets = () => state.codebook.columns.filter(c => ["single", "multi"].includes(c.role)).map(c => ({ value: `@item:${c.key}`, label: `${c.label}${c.time ? ` (${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind: "choice" }));
+const choiceTargets = () => state.codebook.columns.filter(c => ["single", "multi"].includes(c.role) && (state.codebook.design !== "prepost-sheets" || c.sheet === state.codebook.responseSheets?.[1])).map(c => ({ value: `@item:${c.key}`, label: `${c.label}${c.time ? ` (${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind: "choice" }));
 /** 지표가 가리키는 문항 키(엑셀에서 문항 이름으로 적은 지표 포함) */
 const choiceKey = k => { const t = k.targetRef ? resolveTarget(k.targetRef, state.codebook, "optionRate") : null; return t?.ids.length === 1 && !t.missing.length ? t.ids[0] : ""; };
 

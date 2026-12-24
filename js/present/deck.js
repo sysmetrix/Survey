@@ -195,10 +195,10 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
 
   // 7-1. 선택형·복수응답 문항 (설문 순서대로 최대 4장)
   choiceItems(A, CB).filter(m => m.options.filter(o => !o.other).length >= 2).slice(0, 4).forEach(m => {
-    const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top.n);
+    const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top.n), etc = m.options.some(o => o.other && o.n > top.n);
     add({ id: `choice-${m.key}`,
       type: "chart", section: "선택 문항",
-      title: tied.length > 2 ? `${q(short(m.label, 24))}에 대한 답이 고르게 나뉩니다` : `${josa(tied.map(o => q(short(o.option, 18))).join(", "), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%로 가장 많습니다`,
+      title: tied.length > 2 && tied.length === m.options.length ? `${q(short(m.label, 24))}에 대한 답이 고르게 나뉩니다` : `${etc ? "기타를 빼면 " : ""}${josa(tied.length > 2 ? `${q(short(top.option, 18))} 등 ${tied.length}개 항목` : tied.map(o => q(short(o.option, 18))).join(", "), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%로 가장 많습니다`,
       subtitle: m.label,
       chart: { kind: "hbar", data: m.options.slice(0, 10).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, width: 900, labelWidth: 280, unit: "%", valueFmt: f1 } },
       notes: m.options.map(o => `${o.option}: ${o.n}명(${f1(o.pct)}%)`),

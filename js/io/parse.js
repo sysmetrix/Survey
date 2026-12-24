@@ -1,6 +1,7 @@
 // 파일 → Dataset {fileName, source, sheets:[{name, headers, rows}]}
 // XLSX(SheetJS)·Papa(PapaParse)는 인자로 주입 (브라우저 전역 / Node require)
 import { isBlank, toNum } from "../core/util.js";
+import { foldOptionColumns } from "./fold-options.js";
 
 /** 바이트 → 문자열 (BOM → UTF-8 → EUC-KR 순) */
 export function decodeText(bytes) {
@@ -92,7 +93,7 @@ export function matrixToSheet(name, matrix) {
     if (isBlank(v)) return null;
     return typeof v === "string" ? v.trim() : v instanceof Date ? dateText(v) : v;
   }));
-  return { name, headers, rows, ...(droppedTotals ? { droppedTotals } : {}) };
+  return foldOptionColumns({ name, headers, rows, ...(droppedTotals ? { droppedTotals } : {}) });
 }
 
 export function detectSource(sheets) {

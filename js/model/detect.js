@@ -1,7 +1,7 @@
 // 열 역할 자동 판별 — 직원이 "데이터 설정" 화면에서 검토·수정하는 초안을 만든다
 import { toNum, isBlank, halfWidth } from "../core/util.js";
 import { matchLabelSet, leadingNumber, isMissingLabel } from "./label-sets.js";
-import { splitMulti } from "./recode.js";
+import { splitMulti, delimRe, pickDelimiter } from "./recode.js";
 
 export const ROLES = {
   id: "응답자 ID", demographic: "응답자 특성", likert: "척도 문항", nps: "추천의향(NPS)",
@@ -9,10 +9,19 @@ export const ROLES = {
 };
 
 const TIMESTAMP_RE = /타임스탬프|timestamp|응답\s*일시|제출\s*일시|응답\s*시간|작성\s*일시|제출\s*시간|제출\s*시각|시작\s*시간|완료\s*시간|submitted\s*at|submit\s*date|date\s*submitted|start\s*date|end\s*date|completed\s*at|created\s*at/i;
-const ID_RE = /^\s*(id|#|no\.?|번호|순번|연번|학번|참여자\s*(번호|코드|id)|응답자\s*(번호|id)|고유\s*번호|식별\s*번호|관리\s*번호|submission\s*id|respondent\s*id|response\s*id|network\s*id|token|response\s*type)\s*$/i;
-const WEAK_ID_RE = /network\s*id|token|response\s*type/i; // 이름만으로는 ID 라고 볼 수 없는 메타 열(고유값일 때만 ID)
-const PII_RE = /이름|성명|성함|실명|닉네임|별명|(참여자|참가자|학생|응답자|신청자|청소년|아동|자녀|보호자|학부모)\s*명(?![가-힣])|^\s*보호자\s*$|연락처|전화|휴대|핸드폰|이메일|e-?mail|메일\s*주소|주소|생년월일|카카오/i;
-const NPS_RE = /추천/;
+const ID_RE = /^\s*(id|#|no\.?|번호|순번|연번|학번|참여자\s*(번호|코드|id)|응답자\s*(번호|id)|고유\s*번호|(설문지?|사례|접수|일련)\s*번호|응답자|(강사|학생|기관|참가자)\s*코드|식별\s*번호|관리\s*번호|submission\s*id|respondent\s*id|response\s*id|network\s*id|token|response\s*type)\s*$/i;
+const WEAK_ID_RE = /^\s*응답자\s*$|network\s*id|token|response\s*type/i; // 이름만으로는 ID 라고 볼 수 없는 메타 열(고유값일 때만 ID)
+const PII_RE = /이름|성명|성함|실명|닉네임|별명|(참여자|참가자|학생|응답자|신청자|청소년|아동|자녀|보호자|학부모)\s*명(?![가-힣])|^\s*보호자\s*$|연락처|전화|휴대|핸드폰|뒷\s*번호|이메일|전자\s*메일|^\s*반\s*[\/·,]\s*번호|e-?mail|메일\s*주소|주소|생년월일|카카오/i;
+/** '동아리 이름'·'학교명'은 사람 이름이 아니다 */
+const ORG_NAME_RE = /(동아리|학교|학원|기관|센터|단체|프로그램|강좌|시설|활동)\s*(의\s*)?(이름|명)/;
+/** 개인정보·촬영 동의 문항과 입력 담당자용 열 */
+const CONSENT_RE = /(개인\s*정보|초상권|정보\s*(제공|활용)|사진|촬영|영상).*동의|^\s*동의\s*(여부|서)?\s*$/;
+const CONSENT_VALUE_RE = /^(네|예|아니[오요]?|(미|비)?동의(함|합니다|하지\s*않(음|습니다)|안\s*함)?|[oxyn○×]|yes|no|(네|예)[,\s]*동의(함|합니다)?)[.\s]*$/i;
+const ADMIN_RE = /^\s*(비고|검수|입력자|입력\s*일(자|시)?|조사자|조사원|확인\s*(란|자)?)\s*$/;
+/** 횟수·시간처럼 크기를 적는 문항 */
+const COUNT_RE = /횟수|경력|시간\s*\(\s*(분|시간)\s*\)|시간은|몇\s*시간|출석|일수|월\s*평균|평균\s*(시간|모임|횟수)/;
+const UNIT_RE = /^([\d.]+)\s*(회|번|시간|일|개월|년|명|개|분)$/;
+const NPS_RE = /추천|권하고|권할/;
 const DEMOG_RE = /^\s*(\d+[.)]\s*)?(성별|학년|연령(대)?|나이|지역|거주\s*지역|학교(급|명)?|소속|신분|구분|참여자\s*유형|유형|참여\s*(횟수|경로|기간|회차)|직업|가구\s*형태|학급|반|기수|회차|프로그램(명)?|참여\s*프로그램)\s*$/;
 /** "귀하의 학년은 무엇입니까?", "올해 참여 횟수(회)"처럼 문장으로 물은 응답자 특성 */
 const DEMOG_ASK_RE = /(성별|학년|나이|연령대?|거주지역?|거주\s*지역|학교\s*급|(참여|방문|이용)\s*(횟수|회차))\s*(은|는|이|가|을|를)?\s*($|[(\[:?？]|무엇|어떻게|어디|몇|선택|골라|고르|체크|표시|입력|적어|써)|몇\s*(번|회|살|세|학년|명|시간|차례)/;
@@ -35,10 +44,10 @@ const TEXT_RE = /의견|건의|바라는|좋았던|아쉬운|개선|자유|하�
 const OVERALL_RE = /전반적|전체적|종합\s*만족|총체적|전체\s*만족|전반\s*만족/;
 const MULTI_RE = /복수\s*(응답|선택|체크)|중복\s*(응답|선택|체크)|(모두|전부)\s*(고르|고른|골라|선택|체크|표시)|(최대\s*)?\d\s*(개|가지)(까지|만|를|을|씩)?\s*(고르|골라|선택|체크)|select\s*all|check\s*all/i;
 /** 보기가 아니라 글로 답하게 한 문항 — 응답이 되풀이돼도 주관식으로 둔다 */
-const OPEN_RE = /자유|적어|써\s*주|작성|의견|건의|소감|제안|느낀\s*점|(좋았던|바라는|바랐던|아쉬운|아쉬웠던|불편한|개선할|개선이\s*필요한)\s*(점|사항|것|부분)|개선\s*(점|사항)|하고\s*싶은\s*(말|이야기)/;
+const OPEN_RE = /자유|적어|써\s*주|작성(?!자)|의견|건의|소감|제안|느낀\s*점|(좋았던|바라는|바랐던|아쉬운|아쉬웠던|불편한|개선할|개선이\s*필요한)\s*(점|사항|것|부분)|개선\s*(점|사항)|하고\s*싶은\s*(말|이야기)/;
 /** 고른 답으로 대상을 나누기보다 답의 비율을 보는 문항('가장 좋았던 활동', '재참여 의향', '어떻게 알게 되었나요') */
-const CHOICE_ASK_RE = /가장|의향|이유|희망|원하|선호|싶|알게|재참여|다시\s*참여|또\s*참여/;
-const TRAIT_WORD_RE = /성별|학년|나이|연령|지역|거주|사는|학교|학급|소속|신분|직업|직급|학력|전공|유형|횟수|몇|경험|적이|여부|유무|참여한\s*프로그램/;
+const CHOICE_ASK_RE = /가장|제일|순위|필요|고칠|바꿀|의향|이유|희망|원하|선호|싶|알게|재참여|다시\s*참여|또\s*참여/;
+const TRAIT_WORD_RE = /어떤\s*분|성별|학년|나이|연령|지역|거주|사는|학교|학급|소속|신분|직업|직급|학력|전공|유형|횟수|몇|경험|적이|여부|유무|참여한\s*프로그램/;
 const QUESTION_RE = /어떤|무엇|어떻게|어디|왜|나요|까요|습니까|[?？]\s*$/;
 const isChoiceHeader = h => !isDemogHeader(h) && (CHOICE_ASK_RE.test(h) || (QUESTION_RE.test(h) && !TRAIT_WORD_RE.test(h)));
 /** 정해 둔 보기에서 고른 답인가 — 되풀이되는 몇 가지 답이 대부분을 차지한다(‘기타’에 직접 쓴 답이 조금 섞여도 됨) */
@@ -50,7 +59,8 @@ function looksFixed(answers, n, maxOptions = 12) {
   return common.length >= 2 && common.length <= maxOptions && common.reduce((s, [, k]) => s + k, 0) >= answers.length * 0.75 && common.reduce((s, [v]) => s + v.length, 0) / common.length <= 25;
 }
 /** 쉼표가 든 보기("봉사시간, 스펙 때문에")는 조각이 늘 붙어 다니므로 한 보기로 되돌린 복수응답 보기 목록 */
-export function multiOptions(values) {
+export function multiOptions(values, delimiter = pickDelimiter(values)) {
+  if (delimiter !== ",") return [...new Set(values.filter(v => !isBlank(v)).flatMap(v => splitMulti(v, delimRe(delimiter))))];
   const rows = values.filter(v => !isBlank(v)).map(v => String(v)), lists = rows.map(v => splitMulti(v)), count = new Map(), next = new Map();
   lists.forEach(ts => ts.forEach((t, i) => { count.set(t, (count.get(t) || 0) + 1); if (i + 1 < ts.length) { const k = `${t}\u0001${ts[i + 1]}`; next.set(k, (next.get(k) || 0) + 1); } }));
   const after = new Map();
@@ -170,20 +180,30 @@ export function detectColumn(header, values) {
   if (!n) return { role: "ignore", confidence: 1, reason: "응답 없음" };
   const distinct = new Set(nonBlank.map(v => String(v).trim()));
 
-  if (TIMESTAMP_RE.test(h) || nonBlank.filter(v => v instanceof Date || DATE_VALUE_RE.test(String(v))).length / n >= 0.9) {
+  if (ADMIN_RE.test(h)) return { role: "ignore", confidence: 0.8, reason: "입력 담당자용 열" };
+  if (CONSENT_RE.test(h) && nonBlank.every(v => CONSENT_VALUE_RE.test(String(v).trim()))) return { role: "ignore", confidence: 0.9, reason: "동의 확인 문항" };
+  // '수업 시작 시간을 잘 지켰다'처럼 시간을 묻는 의견 문항은 응답일시가 아니다
+  if ((TIMESTAMP_RE.test(h) && !(OPINION_RE.test(h) && matchLabelSet(nonBlank))) || nonBlank.filter(v => v instanceof Date || DATE_VALUE_RE.test(String(v))).length / n >= 0.9) {
     return { role: "timestamp", confidence: 0.95, reason: "응답일시 형식" };
   }
   // 중복이 섞여 있어도 이름이 ID 열이면 문항으로 분석하지 않는다(중복은 매칭 단계에서 알림)
   if (ID_RE.test(h) && (distinct.size >= n * 0.9 || !WEAK_ID_RE.test(h))) return distinct.size >= n * 0.9
     ? { role: "id", confidence: 0.95, reason: "ID 열 이름·고유값" }
     : { role: "id", confidence: 0.75, reason: `ID 열 이름 · 중복값 ${n - distinct.size}건 확인 필요` };
-  if (PII_RE.test(h)) return { role: "ignore", pii: true, confidence: 0.9, reason: "개인정보 추정 열 (매칭키로 사용 가능)" };
+  if (PII_RE.test(h) && !ORG_NAME_RE.test(h) && !matchLabelSet(nonBlank)) return { role: "ignore", pii: true, confidence: 0.9, reason: "개인정보 추정 열 (매칭키로 사용 가능)" };
 
   // '복수응답·모두 선택' 문항은 "1, 3" 같은 숫자 코드라도 척도로 읽지 않는다
-  const tokens = nonBlank.flatMap(v => splitMulti(v));
+  const delimiter = pickDelimiter(nonBlank), tokens = nonBlank.flatMap(v => splitMulti(v, delimRe(delimiter)));
   const tset = new Set(tokens);
   if (MULTI_RE.test(h) && (tset.size <= 30 || looksFixed(tokens, n, 30)) && (tset.size <= tokens.length * 0.5 || nonBlank.some(v => /,|;|\n/.test(String(v)))) && !matchLabelSet(nonBlank)) {
-    return { role: "multi", options: multiOptions(nonBlank), delimiter: ",", confidence: 0.85, reason: "복수응답 문항 이름" };
+    return { role: "multi", options: multiOptions(nonBlank, delimiter), delimiter, confidence: 0.85, reason: "복수응답 문항 이름" };
+  }
+  const circled = nonBlank.filter(v => /^[①-⑳][①-⑳\s,·]*[①-⑳]$/.test(String(v).trim())).length;
+  if (circled >= Math.max(2, n * 0.1)) return { role: "multi", options: [...tset].sort(), delimiter, confidence: 0.75, reason: `번호 여러 개를 이어 쓴 응답 ${circled}건` };
+  // "4회"와 4가 섞인 횟수·시간 칸
+  const units = COUNT_RE.test(h) ? [...distinct].filter(v => UNIT_RE.test(v)) : [], empty = [...distinct].filter(v => isMissingLabel(v) || isDash(v));
+  if (units.length && nonBlank.some(v => typeof v === "number") && [...distinct].every(v => UNIT_RE.test(v) || Number.isFinite(Number(v)) || empty.includes(v))) {
+    return { role: "numeric", ...(empty.length ? { suggestMissing: empty } : {}), labelMap: Object.fromEntries(units.map(v => [v, Number(v.match(UNIT_RE)[1])])), confidence: 0.75, reason: "횟수·시간(단위가 섞인 숫자)" };
   }
 
   // '해당 없음'·'-' 같은 칸은 척도인지 가르는 비율에서 빼고, 결측 후보로 알려 준다(많이 섞여도 문항이 분석에서 사라지지 않게)
@@ -196,7 +216,7 @@ export function detectColumn(header, values) {
       return { ...det, suggestMissing: codes, reason: `${det.reason.replace(/ · 결측 (코드 )?후보.*$/, "")} · 결측 후보 ${codes.join(", ")}` };
     }
   }
-  return detectScale(h, nonBlank) || detectWords(h, nonBlank, { tokens, tset, distinct });
+  return detectScale(h, nonBlank) || detectWords(h, nonBlank, { tokens, tset, distinct, delimiter });
 }
 
 /** 숫자·라벨 척도 판별 (아니면 null) */
@@ -219,6 +239,8 @@ function detectScale(h, nonBlank) {
           reason: `${yearKind === "birth" ? "출생연도" : "활동 시작연도"} 열 이름 · 연도값(${min}~${max})` };
       }
     }
+    // 출석·하루 평균 시간처럼 크기를 적은 문항은 집단이 아니라 평균을 본다
+    if (COUNT_RE.test(h) && !OPINION_RE.test(h) && !/충분|적당|부족|길|짧/.test(h) && (!ints || (/출석|평균|시간은|몇\s*시간/.test(h) && d >= 3 && max > 5)) && !nonBlank.some(isWorded)) return { role: "numeric", confidence: 0.7, reason: "횟수·시간을 적은 숫자" };
     if (isDemogHeader(h) && d <= 20) return { role: "demographic", confidence: 0.7, reason: "응답자 특성 열 이름(숫자 코드)" };
     // 보기 뜻이 사전에 없고 의견을 묻는 문항도 아니면 번호를 점수로 쓰지 않는다("1. 초등학교, 2. 중학교")
     const worded = !ls && nonBlank.filter(isWorded).length / n >= 0.5;
@@ -272,19 +294,19 @@ function isSingleChoice(nonBlank, distinct) {
 }
 
 /** 복수응답·범주·주관식 판별 */
-function detectWords(h, nonBlank, { tokens, tset, distinct }) {
+function detectWords(h, nonBlank, { tokens, tset, distinct, delimiter }) {
   const n = nonBlank.length;
   const catLimit = n < 20 ? Math.max(2, Math.ceil(n * 0.6)) : Math.min(20, n * 0.5);
   const fixed = looksFixed(nonBlank, n), fixedTokens = looksFixed(tokens, n, 30);
   // '이유'·'좋았던 활동'처럼 주관식에 흔한 말이 있어도 보기에서 고른 답이면 주관식으로 보지 않는다
-  const open = TEXT_RE.test(h) && (OPEN_RE.test(h) || !(fixed || fixedTokens)), choice = isChoiceHeader(h) ? "single" : "demographic";
+  const open = (OPEN_RE.test(h) && !isDemogHeader(h) && !(/가장|제일/.test(h) && fixed)) || (TEXT_RE.test(h) && !(fixed || fixedTokens)), choice = isChoiceHeader(h) ? "single" : "demographic";
   if (!open && distinct.size >= 2 && (distinct.size <= catLimit || fixed) && isSingleChoice(nonBlank, distinct)) return { role: choice, confidence: 0.65, reason: `범주 ${distinct.size}개(쉼표가 들어간 보기)` };
 
   // 복수응답
-  const withDelim = nonBlank.filter(v => splitMulti(v).length > 1).length;
+  const withDelim = nonBlank.filter(v => splitMulti(v, delimRe(delimiter)).length > 1).length;
   if (withDelim / n >= 0.15 && !open) {
     if ((tset.size <= 30 && tset.size <= tokens.length * 0.5) || fixedTokens) {
-      return { role: "multi", options: multiOptions(nonBlank), delimiter: ",", confidence: 0.7, reason: `구분자 포함 응답 ${Math.round(withDelim / n * 100)}%` };
+      return { role: "multi", options: multiOptions(nonBlank, delimiter), delimiter, confidence: 0.7, reason: `구분자 포함 응답 ${Math.round(withDelim / n * 100)}%` };
     }
   }
 
@@ -294,6 +316,7 @@ function detectWords(h, nonBlank, { tokens, tset, distinct }) {
   }
   if (avgLen > 5 || open) return { role: "text", confidence: 0.8, reason: `평균 ${Math.round(avgLen)}자` };
   // 짧은 글자값이 대부분 서로 다르면 이름·별칭 등 개인을 가리키는 값일 수 있어 집단 구분에 쓰지 않는다
+  if (n >= 3 && distinct.size > n * 0.6 && !DEMOG_RE.test(h) && QUESTION_RE.test(h) && !/누구|누가/.test(h)) return { role: "text", confidence: 0.6, reason: "짧게 쓴 답" };
   if (n >= 3 && distinct.size > n * 0.6 && !DEMOG_RE.test(h)) return { role: "ignore", confidence: 0.5, reason: "값이 대부분 서로 달라 개인 식별 정보일 수 있음" };
   return { role: distinct.size <= 20 ? "demographic" : "ignore", confidence: 0.4, reason: "판별 불확실" };
 }

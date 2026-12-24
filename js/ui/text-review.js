@@ -1,6 +1,6 @@
 // '주관식 원문' 탭: 자동 분류를 읽어 보며 유형·주제·대표 의견을 고치고, 우리 사업에 맞는 주제를 추가한다
 import { state, updateTextReview } from "./store.js";
-import { MAX_THEMES, cleanThemes, editReview, nextThemeId, splitKeys } from "../analysis/text-review.js";
+import { MAX_THEMES, cleanThemes, dropTheme, editReview, nextThemeId, splitKeys } from "../analysis/text-review.js";
 import { MAX_PICKED } from "../analysis/text.js";
 import { esc, option, toast } from "./util.js";
 import { refresh } from "./router.js";
@@ -99,5 +99,5 @@ export const textActions = {
     toast(n ? `‘${name}’ 주제에 응답 ${n}건을 묶었습니다` : `‘${name}’ 주제를 추가했지만 찾을 말이 든 응답이 없습니다`, n ? "ok" : "info", 5000);
     refresh();
   },
-  "tx-own-del": el => { addOpen = true; setThemes(cleanThemes(state.codebook.textThemes).filter(t => t.id !== el.dataset.id)); refresh(); },
+  "tx-own-del": el => { addOpen = true; updateTextReview(cb => { cb.textThemes = cleanThemes(cb.textThemes).filter(t => t.id !== el.dataset.id); cb.textReview = dropTheme(cb.textReview, el.dataset.id); }); refresh(); },
 };
