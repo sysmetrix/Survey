@@ -19,6 +19,10 @@ const KINDS = {
   kpiBullet: c => `성과지표 달성률 그래프. ${list(c.data.map(r => `${r.label} ${Number.isFinite(r.rate) ? `${num(r.rate)}%` : "측정 불가"}`))}.`,
   ipaScatter: (c, o) => `중요도와 만족도 산점도. ${list(c.data.map(p => `${p.label} 중요도 ${num(p.importance, 2)} · 만족도 ${num(p.performance)}점${(p.quadrant ? p.quadrant === "집중 개선" : p.importance >= o.meanI && p.performance < o.meanP) ? "(집중 개선)" : ""}`))}.`,
   npsBar: c => `추천 지수 그래프. 추천 ${num(c.data.promoters)}%, 중립 ${num(c.data.passives)}%, 비추천 ${num(c.data.detractors)}%, NPS ${c.data.nps >= 0 ? "+" : ""}${num(c.data.nps)}.`,
+  surveyTrend: (c, o) => {
+    const f = o.valueFmt || (v => num(v));
+    return `조사별 점수 추이 그래프. ${list(c.data.series.map(s => `${s.name}: ${c.data.labels.map((l, i) => `${l} ${Number.isFinite(s.values[i]) ? `${f(s.values[i])}점` : "값 없음"}`).join(" · ")}`))}.`;
+  },
   groupedHbar: (c, o) => {
     const f = o.valueFmt || (v => num(v));
     return `집단 비교 그래프. ${list(c.categories.map((name, i) => `${name}: ${c.series.filter(s => Number.isFinite(s.values[i])).map(s => `${s.name} ${f(s.values[i])}`).join(" · ")}`))}.`;

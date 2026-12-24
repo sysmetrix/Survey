@@ -1,13 +1,14 @@
 // 지난 조사와 비교: 집계값만 저장하고, 제목·척도가 같은 문항만 견주며, 보고서·발표·되돌리기에 이어진다
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pastSummary, comparePast, cleanPast } from "../../js/analysis/past-compare.js";
+import { pastSummary, comparePast, cleanPast, pastList, fromPastList, pastTrendSeries } from "../../js/analysis/past-compare.js";
 import { buildCodebook, lintCodebook } from "../../js/model/codebook.js";
 import { buildSurvey } from "../../js/model/survey.js";
 import { analyzeSurvey } from "../../js/analysis/run.js";
 import { welchT } from "../../js/stats/ttest.js";
 import { matchPrePost } from "../../js/model/prepost.js";
 import { state, loadDataset, compute, reportBlocks, deckSlides, applyEditable } from "../../js/ui/store.js";
+import { chartSvg } from "../../js/report/model.js";
 import { captureEditable, diffEditable } from "../../js/history/snapshot.js";
 import { projectToJson, parseProject, prepareCarryOver } from "../../js/io/project.js";
 
@@ -31,7 +32,7 @@ test("원자료로 낸 Welch 결과와 집계값으로 낸 결과가 같다", ()
 
 test("저장하는 값에 응답 원자료가 없고 5명 미만 문항은 빠진다", () => {
   const past = pastSummary(LAST, run(NOW).cb, { name: "작년" });
-  assert.deepEqual(Object.keys(past).sort(), ["excludeStraight", "fileName", "items", "n", "name", "nps", "v"]);
+  assert.deepEqual(Object.keys(past).sort(), ["excludeStraight", "fileName", "items", "n", "name", "nps", "profiles", "v"]);
   assert.ok(past.items.every(i => !Object.values(i).some(v => typeof v === "object")));
   const few = data(rowsOf(36, 3, 2).map((r, i) => (i > 3 ? [r[0], null, ...r.slice(2)] : r)));
   assert.ok(!pastSummary(few, run(NOW).cb).items.some(i => i.label.includes("내용")));
@@ -91,4 +92,49 @@ test("확인 안내: 숨긴 시트·역코딩 제목·앞자리 0", () => {
   const m = matchPrePost(pp, cb);
   assert.equal(m.pairs.length, 1, "자동으로 잇지 않는다");
   assert.equal(m.candidates.filter(c => /앞자리 0/.test(c.reason)).length, 2);
+});
+
+const BEFORE = data(rowsOf(30, 2, 0).map(r => [r[0] === "남" ? "남" : "여", ...r.slice(1)]), H, "재작년.xlsx");
+test("조사 3개 이상이면 오래된 순서로 추이를 내고, 모든 조사에 있는 문항만 평균한다", () => {
+  const { cb, A } = run(NOW), one = pastSummary(LAST, cb, { name: "작년" }), two = pastSummary(BEFORE, cb, { name: "재작년" });
+  assert.equal(comparePast(A, one, cb).trend, null);
+  const past = fromPastList([one, two]), r = comparePast(A, past, cb);
+  assert.deepEqual(r.trend.surveys.map(s => s.name), ["재작년", "작년", "이번 조사"]);
+  const o = r.trend.rows.find(x => x.overall), row = r.rows.find(x => x.overall);
+  assert.equal(o.values[1], row.past.score100); assert.equal(o.values[2], row.now.score100);
+  assert.equal(r.trend.common.k, 2);
+  const less = structuredClone(past); less.earlier[0].items = less.earlier[0].items.filter(i => !i.label.includes("강사"));
+  const t = comparePast(A, less, cb).trend;
+  assert.equal(t.common, null, "공통 문항이 하나뿐이면 평균을 내지 않음");
+  assert.ok(Number.isNaN(t.rows.find(x => x.label.includes("강사")).values[0]));
+  assert.deepEqual(pastList(past).map(x => x.name), ["작년", "재작년"]);
+  assert.equal(fromPastList([one, two, two, two, two]).earlier.length, 3);
+  assert.deepEqual(cleanPast(JSON.parse(JSON.stringify(past))), past);
+  const svg = chartSvg({ kind: "surveyTrend", data: { labels: r.trend.surveys.map(s => s.name), series: pastTrendSeries(t).concat(pastTrendSeries(r.trend)) } }).svg;
+  assert.doesNotMatch(svg, /NaN|undefined|Infinity/);
+  assert.match(svg, /aria-label="조사별 점수 추이 그래프/);
+});
+
+test("응답자 구성: 어느 조사에서든 5명 미만인 항목은 두 조사 모두 묶고 적은 인원을 저장하지 않는다", () => {
+  const grade = (rows, f) => rows.map((r, i) => [f(i), ...r.slice(1)]), G = ["학년", ...H.slice(1)];
+  const now = data(grade(rowsOf(40, 4, 1), i => (i < 20 ? "중1" : i < 37 ? "중2" : "중3")), G), last = data(grade(rowsOf(36, 3, 2), i => (i < 10 ? "중1" : i < 20 ? "중2" : i < 34 ? "중3" : "고1")), G);
+  const { cb, A } = run(now), past = pastSummary(last, cb);
+  assert.doesNotMatch(JSON.stringify(past.profiles), /"n":[1-4][,}]/);
+  const r = comparePast(A, past, cb).profiles.rows[0];
+  for (const l of r.levels) for (const n of [l.past, l.now]) assert.ok(n === 0 || n >= 5, JSON.stringify(l));
+  assert.equal(r.levels.reduce((s, l) => s + l.past, 0), 36);
+  assert.equal(r.levels.reduce((s, l) => s + l.now, 0), 40);
+  const renamed = data(rowsOf(36, 3, 2).map(x => [x[0] === "남" ? "남학생" : "여학생", ...x.slice(1)])), g = run(NOW);
+  assert.deepEqual(comparePast(g.A, pastSummary(renamed, g.cb), g.cb).profiles.unlike, ["성별"]);
+});
+
+test("보고서·발표에 구성 비교와 추이가 들어간다", () => {
+  loadDataset(NOW);
+  const skew = data(LAST.sheets[0].rows.map((r, i) => [i < 30 ? "남" : "여", ...r.slice(1)]), LAST.sheets[0].headers);
+  state.past = fromPastList([pastSummary(skew, state.codebook, { name: "작년" }), pastSummary(BEFORE, state.codebook, { name: "재작년" })]); state.dirty = true;
+  const text = JSON.stringify(reportBlocks());
+  for (const re of [/성별 구성이 지난 조사와 유의하게 다름/, /지난 조사와 응답자 구성 비교/, /문항별 점수 추이/, /재작년 .*→ 작년 .*→ 이번 조사/, /통계 검정을 하지 않았으며/]) assert.match(text, re);
+  assert.ok(deckSlides().some(s => s.id === "past-trend"));
+  state.past = { ...state.past, profiles: undefined, earlier: undefined }; state.dirty = true;   // v5.56.0에서 저장한 값
+  assert.doesNotMatch(JSON.stringify(reportBlocks()), /응답자 구성 비교|점수 추이/);
 });

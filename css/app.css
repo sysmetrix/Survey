@@ -332,6 +332,11 @@ body.view-load #main { position: relative; max-width: none; padding: 0; display:
 .past-card { display: grid; gap: 12px; margin-bottom: 16px; }
 .past-card h2 { margin: 0 0 4px; }
 .past-card .field { margin: 0; }
+.past-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.past-list li { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 14px; }
+.past-list li > .small { padding-bottom: 10px; }
+.past-list .field { flex: 0 1 280px; min-width: 0; }
+.past-more { display: grid; gap: 8px; }
 .past-card select, .past-card input.in { max-width: 100%; }
 .carry-counts { margin: 12px 0; }
 .carry-missing { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
