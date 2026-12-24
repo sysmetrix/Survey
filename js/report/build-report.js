@@ -2,6 +2,7 @@
 import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, sigPhrase, sigStar, sigP, isSig, testsDisagree, meanOnlySig, effectNameOf, ciText, DEFAULT_THRESHOLDS, topNames } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
 import { literal } from "./inline-marks.js";
+import { shortLabel } from "../model/detect.js";
 import { pastTrendSeries } from "../analysis/past-compare.js";
 import { pastChange } from "../evaluation/past-kpi.js";
 import { displayCross, displayLevels, MERGE_NOTE, OMIT_NOTE } from "../narrative/small-groups.js";
@@ -489,6 +490,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       flat.length && B("past.flat", 1, `유의한 차이가 확인되지 않은 문항(${flat.length}개): ${flat.map(r => q(r.label)).join(", ")}`),
       noTest.length && B("past.notest", 1, `응답이 모두 같아 검정할 수 없는 문항(${noTest.length}개): ${noTest.map(change).join(", ")}`),
       ...past.nps.map(n => B(`past.nps.${n.key}`, 1, `${q(n.label)} 순추천지수(NPS)는 ${signed(n.past, 1)}점에서 ${signed(n.now, 1)}점으로 ${signed(n.diff, 1)}점 차이가 남(차이의 95% 신뢰구간 ${signed(n.ci[0], 1)}~${signed(n.ci[1], 1)}점)`)),
+      past.linked.length && B("past.linked", 2, `제목이 달라 담당자가 같은 문항으로 이은 문항: ${past.linked.filter((l, i, xs) => xs.findIndex(y => y.survey === l.survey && y.from === l.from && y.to === l.to) === i).map(l => `${q(literal(shortLabel(l.to)))}(${literal(l.survey)}에서는 ${q(literal(shortLabel(l.from)))})`).join(", ")}`),
       past.mismatch.length && B("past.mismatch", 2, `척도나 점수 방향이 달라 비교하지 않은 문항: ${past.mismatch.map(q).join(", ")}`),
       ...past.profiles.rows.filter(r => isSig(r)).map(r => B(`past.mix.${r.key}`, 1, `응답자의 ${r.label} 구성이 지난 조사와 유의하게 다름(차이가 가장 큰 항목: ${q(r.top.value)} ${f1(r.top.pastPct)}% → ${f1(r.top.nowPct)}%). 점수 차이에 구성 차이가 섞여 있을 수 있음`)),
       B("past.caution", 2, "두 조사의 응답자가 서로 다를 수 있어 개인의 변화로 볼 수 없고, 참여자 구성·운영 조건이 달라진 영향이 섞여 있어 차이를 사업의 효과로 단정할 수 없음"),

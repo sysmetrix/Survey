@@ -8,6 +8,7 @@ import { welchFromStats } from "../stats/ttest.js";
 import { holm } from "../stats/adjust.js";
 import { chiSquare } from "../stats/categorical.js";
 import { normKey } from "../model/detect.js";
+import { hash } from "../core/util.js";
 import { kpiValues, cleanKpiValues } from "../evaluation/past-kpi.js";
 import { MIN_SHOWN_N, MERGED_LABEL, displayParts } from "../narrative/small-groups.js";
 
@@ -37,13 +38,50 @@ function profileOf(r, header) {
     ...(small ? { small: { of: small.idx.map(i => str(r.levels[i].value, 100)), n: small.idx.reduce((s, i) => s + r.levels[i].n, 0) } } : {}) };
 }
 
+/** 직접 이은 문항은 지난 열의 제목을 이번 제목으로 바꿔 읽는다(지난 자료 자체는 바꾸지 않음) */
+const withLinks = (source, links) => (!links.length ? source : { ...source, sheets: source.sheets.map((s, i) => ({ ...s, headers: s.headers.map((h, j) => links.find(l => l.sheet === i && l.index === j)?.header ?? h) })) });
+/** 같은 지난 응답을 다시 골랐는지 알아보는 표시. 응답 내용은 되살릴 수 없다 */
+export const sourceId = source => hash(JSON.stringify(source.sheets.map(s => [s.headers, s.rows])));
+
+const SCORE = new Set(["likert", "nps", "numeric"]), groupOf = c => (SCORE.has(c.role) ? "score" : c.role === "demographic" ? "who" : "");
+/** 제목이 얼마나 비슷한지(0~1, 이어진 두 글자 단위) — 고를 순서를 정하는 데만 쓰고 자동으로 잇지 않는다 */
+export function similarity(a, b) {
+  const grams = s => { const t = normKey(s), m = new Map(); for (let i = 0; i < t.length - 1; i++) { const g = t.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
+  const A = grams(a), B = grams(b), size = m => [...m.values()].reduce((s, n) => s + n, 0), total = size(A) + size(B);
+  return total ? 2 * [...A].reduce((s, [g, n]) => s + Math.min(n, B.get(g) || 0), 0) / total : 0;
+}
+/**
+ * 지난 응답에서 짝을 찾지 못한 이번 문항과, 이을 수 있는 지난 열(비슷한 제목부터)
+ * @returns {{header:string, label:string, sheetName:string, options:{sheet:number, index:number, header:string}[]}[]}
+ */
+export function linkChoices(source, current, links = []) {
+  const { codebook, keyMap } = applySavedCodebook(current, withLinks(source, links), { carry: true });
+  const role = (cb, c) => cb.sheets?.[c.sheet]?.role || "", ref = (cb, c) => `${role(cb, c)}|${normKey(c.header)}`;
+  const count = cb => cb.columns.reduce((m, c) => m.set(ref(cb, c), (m.get(ref(cb, c)) || 0) + 1), new Map()), nNow = count(current), nPast = count(codebook);
+  const free = codebook.columns.filter(c => !c.carriedFrom && !c.pii && groupOf(c) && String(c.header || "").trim());
+  // 제목이 같은 열이 둘 이상이면 이어도 어느 것인지 알 수 없어 고르게 하지 않는다
+  return current.columns.filter(c => groupOf(c) && !c.pii && !keyMap[c.key] && nNow.get(ref(current, c)) === 1 && !nPast.has(ref(current, c))).map(c => ({
+    header: c.header, label: c.label, sheetName: current.sheets?.[c.sheet]?.name || "",
+    options: free.filter(o => groupOf(o) === groupOf(c) && role(codebook, o) === role(current, c)).map(o => ({ sheet: o.sheet, index: o.index, header: o.header, like: similarity(o.header, c.header) })).sort((a, b) => b.like - a.like),
+  })).filter(x => x.options.length);
+}
+
+/** 한 문항을 고르면 다른 시트(사전·사후)에서 제목이 똑같이 바뀐 문항도 함께 잇는다 */
+export function linkWithTwins(choices, header, picked) {
+  const from = choices.flatMap(c => c.options).find(o => o.sheet === picked.sheet && o.index === picked.index)?.header;
+  const own = choices.find(c => c.header === header && c.options.some(o => o.sheet === picked.sheet && o.index === picked.index));
+  if (!own) return [];
+  const twins = choices.filter(c => c !== own && c.header === header).map(c => c.options.filter(o => o.header === from)).filter(o => o.length === 1).map(([o]) => o);
+  return [picked, ...twins].map(o => ({ sheet: o.sheet, index: o.index, header }));
+}
+
 /**
  * 지난 응답 → 저장할 집계값. 두 조사를 같은 잣대로 재도록 지금 확인해 둔 문항 설정(역할·척도·점수 방향)으로 읽는다. 응답이 5명 미만인 문항은 싣지 않는다
  * @param {{sheet:number, index:number, header:string}[]} links 이어받기 때 직접 이은 문항: 지난 열 위치 → 이번 문항 제목
  * @param {object[]} kpis 지금 성과지표(지난 실적을 같은 계산식으로 구해 둠)
  */
 export function pastSummary(source, current, { name = "", excludeStraight = false, links = [], kpis = [], scoreBasis = "exact" } = {}) {
-  const dataset = !links.length ? source : { ...source, sheets: source.sheets.map((s, i) => ({ ...s, headers: s.headers.map((h, j) => links.find(l => l.sheet === i && l.index === j)?.header ?? h) })) };
+  const dataset = withLinks(source, links);
   const { codebook } = applySavedCodebook(current, dataset, { carry: true });
   let survey = buildSurvey(dataset, codebook);
   if (excludeStraight && survey.straightLiners.length) survey = buildSurvey(dataset, codebook, { exclude: new Set(survey.straightLiners) });
@@ -51,7 +89,8 @@ export function pastSummary(source, current, { name = "", excludeStraight = fals
   // 지난 응답에 지금 척도를 벗어난 값이 많으면(5점 → 7점 등) 다른 척도로 물은 것이라 비교하지 않는다
   const unfit = key => { const c = survey.column(key); return c.invalid > (c.values.filter(v => v !== null).length + c.invalid) * 0.1; };
   const slim = ({ key, ...x }) => ({ ...x, ...("kind" in x && unfit(key) ? { unfit: true } : {}) });
-  return cleanPast({ v: 1, name, fileName: dataset.fileName, excludeStraight, n: A.meta.n, items: itemsOf(A, codebook).filter(keep).map(slim), nps: npsOf(A, codebook).filter(keep).map(slim),
+  return cleanPast({ v: 1, name, sid: sourceId(source), linked: links.map(l => ({ ...l, from: source.sheets[l.sheet]?.headers[l.index] })).filter(l => l.from !== l.header),   // 이어받은 문항은 제목이 그대로인 것까지 넘어온다
+     fileName: dataset.fileName, excludeStraight, n: A.meta.n, items: itemsOf(A, codebook).filter(keep).map(slim), nps: npsOf(A, codebook).filter(keep).map(slim),
     profiles: A.respondents.map(r => profileOf(r, codebook.columns.find(c => c.key === r.key)?.header || "")).filter(Boolean),
     kpi: kpiValues(A, codebook, kpis, new Set(codebook.columns.filter(c => c.role === "likert" && survey.column(c.key) && unfit(c.key)).map(c => c.key))) });
 }
@@ -67,9 +106,10 @@ export function cleanPast(p, nested = false) {
   const profiles = (Array.isArray(p.profiles) ? p.profiles : []).slice(0, 30).filter(x => x && Array.isArray(x.levels) && x.levels.length <= MAX_LEVELS && x.levels.every(count)).map(x => ({
     ...text(x), levels: x.levels.map(l => ({ value: str(l.value, 100), n: l.n })),
     ...(count(x.small) && Array.isArray(x.small.of) ? { small: { of: x.small.of.slice(0, MAX_LEVELS).map(v => str(v, 100)), n: x.small.n } } : {}) }));
-  const kpi = cleanKpiValues(p.kpi);
+  const kpi = cleanKpiValues(p.kpi), at = v => Number.isInteger(v) && v >= 0;
+  const linked = (Array.isArray(p.linked) ? p.linked : []).slice(0, 300).filter(l => l && at(l.sheet) && at(l.index) && l.header && l.from).map(l => ({ sheet: l.sheet, index: l.index, header: str(l.header, 1000), from: str(l.from, 1000) }));
   const earlier = nested ? [] : (Array.isArray(p.earlier) ? p.earlier : []).slice(0, MAX_EARLIER).map(x => cleanPast(x, true)).filter(Boolean);
-  return { v: 1, name: str(p.name, 60) || "지난 조사", fileName: str(p.fileName, 200), excludeStraight: !!p.excludeStraight, n: fin(p.n) ? p.n : 0, items, nps, profiles, ...(kpi ? { kpi } : {}), ...(earlier.length ? { earlier } : {}) };
+  return { v: 1, name: str(p.name, 60) || "지난 조사", fileName: str(p.fileName, 200), excludeStraight: !!p.excludeStraight, n: fin(p.n) ? p.n : 0, items, nps, profiles, ...(kpi ? { kpi } : {}), ...(p.sid ? { sid: str(p.sid, 20) } : {}), ...(linked.length ? { linked } : {}), ...(earlier.length ? { earlier } : {}) };
 }
 
 /** 저장값 ↔ 조사 목록(최근 → 이전 순). 맨 앞이 문항별로 검정하는 기준 조사이고 나머지는 추이에만 쓴다 */
@@ -85,6 +125,22 @@ function indexBy(list, ref) {
 const Z95 = 1.959963984540054;
 const npsVar = x => { const p = x.pro / 100, q = x.det / 100; return (p + q - (p - q) ** 2) / x.n; };
 
+/** 해마다 달리 적기 쉬운 보기 이름을 한 가지로: 여자·여성·여학생 → 여, 중학교 1학년·중1학년 → 중1, 만 14세·14살 → 14세 */
+export function levelKey(value) {
+  const t = String(value ?? "").replace(/[\s·.,_-]/g, "").toLowerCase();
+  if (/^(남|남자|남성|남학생|male|m)$/.test(t)) return "남";
+  if (/^(여|여자|여성|여학생|female|f)$/.test(t)) return "여";
+  const grade = t.match(/^(초|중|고)(?:등학교|등|학교)?([1-6])(?:학년)?$/), school = t.match(/^(초|중|고)(?:등학생|등학교|등부|등|학생|학교|학부)?$/), age = t.match(/^만?(\d{1,2})(?:세|살)$/);
+  return grade ? grade[1] + grade[2] : school ? `${school[1]}학교` : age ? `${age[1]}세` : t;
+}
+/** 지난 보기 이름 → 이번 보기 이름. 양쪽에서 하나씩만 맞을 때만 바꾼다 */
+function levelNames(nowNames, pastNames) {
+  const only = (list, other) => { const m = new Map(); list.filter(v => !other.includes(v)).forEach(v => { const k = levelKey(v); m.set(k, m.has(k) ? null : v); }); return m; };
+  const N = only(nowNames, pastNames), P = only(pastNames, nowNames), out = new Map(), taken = new Set(nowNames.filter(v => pastNames.includes(v)).map(levelKey));
+  for (const [k, v] of P) if (v && N.get(k) && !taken.has(k)) out.set(v, N.get(k));
+  return v => out.get(v) ?? v;
+}
+
 /**
  * 응답자 구성 비교. 어느 한 조사에서라도 5명 미만인 항목은 두 조사 모두 '기타'로 묶어 견준다
  * @returns {{rows:object[], unlike:string[]}} unlike: 보기 이름이 서로 달라(여/여자 등) 견줄 수 없는 특성
@@ -94,7 +150,8 @@ function compareProfiles(A, past, codebook) {
   for (const r of A.respondents) {
     const o = P.get(normKey(codebook.columns.find(c => c.key === r.key)?.header));
     if (!o || r.levels.length > MAX_LEVELS) continue;
-    const now = new Map(r.levels.map(l => [str(l.value, 100), l.n])), old = new Map(o.levels.map(l => [l.value, l.n])), small = new Set(o.small?.of || []);
+    const now = new Map(r.levels.map(l => [str(l.value, 100), l.n])), name = levelNames([...now.keys()], [...o.levels.map(l => l.value), ...(o.small?.of || [])]);
+    const old = new Map(o.levels.map(l => [name(l.value), l.n])), small = new Set((o.small?.of || []).map(name));
     const all = [...new Set([...now.keys(), ...old.keys(), ...small])].sort(naturalOrder);
     const nNow = [...now.values()].reduce((s, n) => s + n, 0), nPast = [...old.values()].reduce((s, n) => s + n, 0) + (o.small?.n || 0);
     if (nNow < MIN_SHOWN_N || nPast < MIN_SHOWN_N) continue;
@@ -166,11 +223,12 @@ export function comparePast(A, past, codebook, { scoreBasis = "exact" } = {}) {
     name: past.name, nPast: past.n, nNow: A.meta.n, rows, nps, mismatch,
     onlyPast: past.items.filter(x => !used.has(ref(x))).map(x => x.label), onlyNow: now.filter(x => !used.has(ref(x))).map(x => x.label),
     common: detail.length >= 2 ? { k: detail.length, past: avg(r => r.past.score100), now: avg(r => r.now.score100) } : null,
-    profiles: compareProfiles(A, past, codebook), earlier: [], trend: null,
+    linked: (past.linked || []).filter(l => normKey(l.from) !== normKey(l.header)).map(l => ({ survey: past.name, from: l.from, to: l.header })), profiles: compareProfiles(A, past, codebook), earlier: [], trend: null,
   };
   if (past.earlier?.length) {
     const older = past.earlier.map(e => comparePast(A, { ...e, earlier: undefined }, codebook, { scoreBasis }));
-    out.earlier = older.map(c => ({ name: c.name, nPast: c.nPast, count: c.rows.length + c.nps.length }));
+    out.earlier = older.map(c => ({ name: c.name, nPast: c.nPast, count: c.rows.length + c.nps.length, onlyNow: c.onlyNow.length }));
+    out.linked.push(...older.flatMap(c => c.linked));
     out.trend = trendOf(out, older);
   }
   return out;

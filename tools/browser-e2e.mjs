@@ -289,6 +289,14 @@ try {
   const past = await evaluate(`(async () => { const m = await import('./js/ui/store.js'), r = m.compute().past; return { rows: r.rows.length, raw: JSON.stringify(m.state.past).includes('"rows"'), slide: m.deckSlides().some(s => s.id === 'past') }; })()`, true);
   if (!past.rows || past.raw || !past.slide) throw new Error(`지난 조사 비교가 예상과 다름 ${JSON.stringify(past)}`);
   results.push(`지난 조사와 비교 OK (문항 ${past.rows}개, 집계값만 저장, 발표 슬라이드 포함)`);
+  // 제목이 바뀐 문항을 직접 잇는다
+  const linkState = `import('./js/ui/store.js').then(m => m.state.past.linked?.length || 0)`, linkedBefore = await evaluate(linkState, true);
+  if (!linkedBefore) throw new Error("이어받을 때 직접 이은 문항이 지난 조사 비교에 반영되지 않음");
+  await evaluate(`document.querySelector('[data-act="past-unlink"]').click()`);
+  await waitFor(`document.querySelectorAll('[data-act="past-unlink"]').length < ${linkedBefore} && !!document.querySelector('[data-change="past-link"]')`);
+  await evaluate(`(() => { const s = document.querySelector('[data-change="past-link"]'); s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`document.querySelectorAll('[data-act="past-unlink"]').length === ${linkedBefore}`);
+  results.push(`제목이 바뀐 문항 잇기 OK (취소 뒤 다시 이어 ${await evaluate(linkState, true)}개)`);
   // 성과지표 화면과 보고서에 지난 실적이 나온다
   await evaluate(`location.hash = '#/business'`);
   await waitFor(`document.querySelectorAll('.tbl.kpi .k-past').length > 0`);
