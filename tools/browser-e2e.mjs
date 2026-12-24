@@ -289,6 +289,13 @@ try {
   const past = await evaluate(`(async () => { const m = await import('./js/ui/store.js'), r = m.compute().past; return { rows: r.rows.length, raw: JSON.stringify(m.state.past).includes('"rows"'), slide: m.deckSlides().some(s => s.id === 'past') }; })()`, true);
   if (!past.rows || past.raw || !past.slide) throw new Error(`지난 조사 비교가 예상과 다름 ${JSON.stringify(past)}`);
   results.push(`지난 조사와 비교 OK (문항 ${past.rows}개, 집계값만 저장, 발표 슬라이드 포함)`);
+  // 성과지표 화면과 보고서에 지난 실적이 나온다
+  await evaluate(`location.hash = '#/business'`);
+  await waitFor(`document.querySelectorAll('.tbl.kpi .k-past').length > 0`);
+  await shot("5d-past-kpi");
+  const pastKpi = await evaluate(`(async () => { const m = await import('./js/ui/store.js'); return { shown: document.querySelectorAll('.tbl.kpi .k-past').length, rows: (m.reportBlocks().find(b => b.caption === '지난 조사 대비 성과지표 실적')?.rows.length || 0) - 1 }; })()`, true);
+  if (pastKpi.rows < 1 || pastKpi.shown !== pastKpi.rows) throw new Error(`성과지표 지난 실적이 예상과 다름 ${JSON.stringify(pastKpi)}`);
+  results.push(`성과지표 지난 실적 OK (화면·보고서 ${pastKpi.rows}개)`);
 
   }
 

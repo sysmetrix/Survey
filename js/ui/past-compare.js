@@ -1,6 +1,8 @@
 // '지난 조사와 비교' 카드: 지난 응답 파일이나 보관된 지난 작업을 골라 문항별 집계값만 남긴다 (분석 결과·데이터 설정 화면 공용)
 import { state, compute, invalidate } from "./store.js";
 import { pastSummary, pastList, fromPastList, MAX_EARLIER } from "../analysis/past-compare.js";
+import { kpiValuesStale } from "../evaluation/past-kpi.js";
+import { METRICS } from "../evaluation/kpi.js";
 import { parseFile, isWorkbookExt } from "../io/parse.js";
 import { projectIdOf } from "../history/snapshot.js";
 import { cache, readPastWork } from "./history/manager.js";
@@ -24,7 +26,7 @@ export function pastCard() {
   const p = compute()?.past;
   if (!p) {
     return `<section class="card past-card" aria-labelledby="past-title">
-      <div><h2 id="past-title" class="as-h3 flush">지난 조사와 비교</h2><p class="small muted flush">같은 설문을 전에도 했다면 지난 응답을 골라 문항별 점수와 응답자 구성을 나란히 볼 수 있습니다. 문항별·응답자 구성별 집계값만 저장하고 지난 응답은 이 작업에 남기지 않습니다.</p></div>
+      <div><h2 id="past-title" class="as-h3 flush">지난 조사와 비교</h2><p class="small muted flush">같은 설문을 전에도 했다면 지난 응답을 골라 문항별 점수, 성과지표 실적, 응답자 구성을 나란히 볼 수 있습니다. 집계값만 저장하고 지난 응답은 이 작업에 남기지 않습니다.</p></div>
       ${pickers("지난 응답 파일 고르기")}</section>`;
   }
   const all = [{ name: p.name, nPast: p.nPast, count: p.rows.length + p.nps.length }, ...p.earlier], n = all[0].count, list = (title, xs) => (xs.length ? `<h3>${title} ${xs.length}개</h3><ul class="small">${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
@@ -37,6 +39,7 @@ export function pastCard() {
       <span class="row gap">${i ? `<button class="btn sm ghost" data-act="past-up" data-i="${i}" aria-label="${esc(x.name)} 한 칸 위로">위로</button>` : ""}<button class="btn sm ghost" data-act="past-remove" data-i="${i}" aria-label="${esc(x.name)} 비교에서 빼기">빼기</button></span></li>`).join("")}</ol>
     ${n ? "" : `<p class="hint warn-hint">맨 위 조사에 제목과 척도가 같은 문항이 없어 비교할 수 없습니다. 같은 설문의 응답 파일인지 확인하세요.</p>`}
     ${pastList(state.past).some(x => x.excludeStraight !== state.excludeStraight) ? `<p class="hint warn-hint">‘불성실 응답 제외’를 바꾸기 전에 계산한 지난 점수가 있습니다. 그 조사를 빼고 다시 골라 주세요.</p>` : ""}
+    ${state.kpis.some(k => k.name && METRICS[k.metric]?.kind !== "manual") && pastList(state.past).some(x => kpiValuesStale(x, state.settings.scoreBasis || "exact")) ? `<p class="hint">성과지표의 지난 실적이 빠진 조사가 있습니다. 그 조사를 빼고 지난 응답을 다시 고르면 지난 실적도 계산합니다.</p>` : ""}
     ${all.length <= MAX_EARLIER ? `<div class="past-more"><p class="small muted flush">더 이전 조사를 넣으면 조사별 추이도 볼 수 있습니다. 최근 조사가 위로 오게 두세요.</p>${pickers("더 이전 응답 추가")}</div>` : ""}
     ${dropped ? `<details><summary>비교하지 않은 문항 보기</summary>${list("척도나 점수 방향이 다른 문항", p.mismatch)}${p.mismatch.length ? `<p class="small muted">비교한 뒤 문항 설정을 고쳤다면 비교를 빼고 지난 조사를 다시 골라 주세요.</p>` : ""}${list("보기 이름이 달라 구성을 비교하지 않은 응답자 특성", unlike)}${list("지난 조사에만 있는 문항", p.onlyPast)}${list("이번 조사에만 있는 문항", p.onlyNow)}</details>` : ""}
   </section>`;
@@ -57,7 +60,7 @@ async function apply(read) {
   try {
     const { name, dataset, codebook = null } = await read();
     if (sameData(dataset)) throw new Error("지금 열린 자료와 응답이 똑같습니다. 지난 조사의 응답을 골라 주세요");
-    const added = pastSummary(dataset, state.codebook, { name, excludeStraight: state.excludeStraight, links: linksFor(codebook) }), list = pastList(state.past), same = x => JSON.stringify([x.n, x.items, x.nps]);
+    const added = pastSummary(dataset, state.codebook, { name, excludeStraight: state.excludeStraight, links: linksFor(codebook), kpis: state.kpis, scoreBasis: state.settings.scoreBasis }), list = pastList(state.past), same = x => JSON.stringify([x.n, x.items, x.nps]);
     if (list.length > MAX_EARLIER) throw new Error(`지난 조사는 ${MAX_EARLIER + 1}개까지 넣을 수 있습니다`);
     if (list.some(x => same(x) === same(added))) throw new Error("이미 넣은 조사입니다. 다른 해의 응답을 골라 주세요");
     state.past = fromPastList([...list, added]);

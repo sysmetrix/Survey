@@ -25,6 +25,10 @@ export const METRICS = {
   numericPrepostDiff: { label: "사전·사후 수치 변화량", unit: "", kind: "prepost", formula: "사후 평균−사전 평균(원점수)" },
 };
 
+/** 지표 값을 적는 소수 자릿수(정수는 그대로 적음) */
+const TWO_DIGITS = new Set(["mean", "prepostDiff", "effectSize", "score100", "postScore100", "prepostDiff100", "numericMean", "numericMedian", "numericPrepostDiff"]);
+export const kpiDigits = metric => (TWO_DIGITS.has(metric) ? 2 : 1);
+
 /** 한국어 지표명 → 메트릭 키 (엑셀 성과지표 시트용) */
 export function metricFromText(s) {
   const t = String(s ?? "").replace(/\s/g, "").toLowerCase();

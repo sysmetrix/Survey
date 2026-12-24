@@ -536,6 +536,7 @@ body.view-load #main { position: relative; max-width: none; padding: 0; display:
 /* 성과지표 표: 짝이 되는 두 값(지표명·ID, 단계·연계목표, 측정 방법·대상, 단위·방향)을 한 칸에 위아래로 두어 1280px 에서 가로 스크롤 없이 전부 보이게 함 */
 .tbl.kpi { min-width: 880px; } .tbl.kpi td { vertical-align: middle; } .calc { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; } .tbl.kpi th { white-space: nowrap; }
 .tbl.kpi td > .in + .in, .tbl.kpi td > .in + .muted { margin-top: 5px; } .tbl.kpi td > .in + .muted { display: block; }
+.tbl.kpi td > .k-past { display: block; margin-top: 4px; white-space: nowrap; }
 .tbl.kpi td.k-name { min-width: 165px; } .tbl.kpi td.k-stage { min-width: 116px; } .tbl.kpi td.k-metric { min-width: 170px; } .tbl.kpi td.k-unit { min-width: 84px; } .tbl.kpi td.k-unit .in { width: 100%; }
 /* ── 관리자 대시보드 요약 카드·차트·접이식 원본 표 ── */
 .stat-tiles { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
