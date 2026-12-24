@@ -392,6 +392,35 @@ export function trendLine(rows, { width = 720, height = 220, valueFmt = v => fx(
 }
 
 /**
+ * 조사별 점수 추이 — 점마다 값을 적고, 두 번째 계열은 점선(흑백 인쇄에서도 구분). 값이 없는 조사는 선을 끊는다
+ * @param {{labels:string[], series:{name:string, values:number[]}[]}} data
+ */
+export function surveyTrend({ labels, series }, { width = 720, height = 300, title = "", valueFmt = v => fx(v, 1), theme = "light" } = {}) {
+  const T = themeOf(theme), fs = 12, pad = { l: 44, r: 24, t: title ? 44 : 22 };
+  const slot = (width - pad.l - pad.r) / labels.length, names = labels.map(l => wrap(l, slot - 10, fs, 3)), nameH = Math.max(...names.map(n => n.length)) * fs * 1.2;
+  const H = height - pad.t - nameH - 52, sx = i => pad.l + slot * (i + 0.5);
+  const vals = series.flatMap(s => s.values).filter(Number.isFinite);
+  let lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = Math.min(100, Math.ceil((Math.max(...vals) + 5) / 10) * 10);
+  while (hi - lo < 40) { if (lo > 0) lo -= 10; if (hi - lo < 40 && hi < 100) hi += 10; }
+  const sy = v => pad.t + H - (v - lo) / (hi - lo) * H;
+  let b = title ? text(0, 14, title, { fs: 14, weight: 700, fill: T.ink }) : "";
+  for (let v = lo; v <= hi; v += 10) b += line(pad.l, sy(v), width - pad.r, sy(v), T.grid) + text(pad.l - 8, sy(v), String(v), { fs: 10, anchor: "end", fill: T.muted });
+  labels.forEach((l, i) => { b += multiline(sx(i), pad.t + H + 12 + nameH / 2, names[i], { fs, anchor: "middle", fill: T.ink }); });
+  series.forEach((s, j) => {
+    const c = T.series[j % T.series.length];
+    for (let i = 1; i < s.values.length; i++) if (Number.isFinite(s.values[i - 1]) && Number.isFinite(s.values[i])) b += line(sx(i - 1), sy(s.values[i - 1]), sx(i), sy(s.values[i]), c, 2, j ? "6,4" : "");
+  });
+  series.forEach((s, j) => s.values.forEach((v, i) => {
+    if (!Number.isFinite(v)) return;
+    const others = series.filter((_, k) => k !== j).map(o => o.values[i]).filter(Number.isFinite), below = others.some(o => o > v || (o === v && j > 0));
+    b += tip(`${labels[i]} · ${s.name}`, valueFmt(v), `<circle class="m" cx="${r1(sx(i))}" cy="${r1(sy(v))}" r="5" fill="${T.series[j % T.series.length]}" stroke="${T.surface}" stroke-width="2"/>` + text(sx(i), sy(v) + (below ? 16 : -14), valueFmt(v), { fs: 11, weight: 600, anchor: "middle", fill: T.ink }), hitRect(sx(i) - 20, sy(v) - 20, 40, 40));
+  }));
+  b += line(pad.l, pad.t + H, width - pad.r, pad.t + H, T.axis);
+  const lg = legend(T, series.map((s, j) => [s.name, T.series[j % T.series.length]]), pad.l, pad.t + H + nameH + 32, width - pad.l);
+  return wrapSvg(T, width, lg.bottom + 8, b + lg.svg, title);
+}
+
+/**
  * 세로 막대(간격 규칙적인 범주 — 시간대 등) — 막대 위쪽만 4px 둥글림
  * @param {{label:string, value:number}[]} data
  */

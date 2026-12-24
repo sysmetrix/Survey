@@ -1,6 +1,7 @@
 // 발표 슬라이드 구성 (순수 모듈): 분석 결과 → 슬라이드 배열
 // 원칙(데이터 스토리텔링): 슬라이드당 하나의 메시지, 결론을 말하는 제목(행동형 제목), 핵심 수치 1개 강조,
 //   차트는 메시지에 맞는 형태 1개, 근거(n·검정)는 각주·발표자 노트로
+import { pastTrendSeries } from "../analysis/past-compare.js";
 import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS, sigPhrase } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
@@ -175,6 +176,19 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
       chart: { kind: "groupedHbar", categories: shown.map(r => r.label), series: [{ name: "지난 조사", values: shown.map(r => r.past.score100) }, { name: "이번 조사", values: shown.map(r => r.now.score100) }], opts: { max: 100, width: 900, labelWidth: 280, valueFmt: f2 } },
       notes: [...past.rows.map(r => `${r.label}: ${f2(r.past.score100)} → ${f2(r.now.score100)}(${signed(r.diff100)}점, ${sigPhrase(sigP(r))})`), ...past.nps.map(n => `${n.label} NPS: ${signed(n.past, 1)} → ${signed(n.now, 1)}`), "응답자가 서로 다를 수 있어 차이를 사업 효과로 단정할 수 없음"],
       source: `${past.name} ${past.nPast}명 · 이번 조사 ${past.nNow}명 · 세부 문항은 Holm 보정 p<.05 기준`,
+    });
+  }
+
+  const trendSeries = past?.trend ? pastTrendSeries(past.trend) : [];
+  if (trendSeries.length) {
+    const T = past.trend, s0 = trendSeries[0], seen = s0.values.map((v, i) => ({ v, i })).filter(x => Number.isFinite(x.v)), from = seen[0], to = seen.at(-1);
+    add({ id: "past-trend",
+      type: "chart", section: "조사별 추이",
+      title: `${josa(s0.name, "은")} ${f2(from.v)}점에서 ${f2(to.v)}점이 됐습니다`,
+      subtitle: `${T.surveys[from.i].name}부터 ${T.surveys[to.i].name}까지 · 100점 환산`,
+      chart: { kind: "surveyTrend", data: { labels: T.surveys.map(s => `${s.name}(${s.n}명)`), series: trendSeries }, opts: { width: 900, height: 420, valueFmt: f2 } },
+      notes: [...trendSeries.map(s => `${s.name}: ${s.values.map(v => (Number.isFinite(v) ? f2(v) : "자료 없음")).join(" → ")}`), "추이는 통계 검정을 하지 않은 점수이며, 응답자와 운영 조건이 해마다 다를 수 있음"],
+      source: "통계 검정 없이 점수만 비교 · 세로축은 값이 있는 구간만 확대",
     });
   }
 

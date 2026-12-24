@@ -2,6 +2,7 @@
 import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, sigPhrase, sigStar, sigP, isSig, testsDisagree, meanOnlySig, effectNameOf, ciText, DEFAULT_THRESHOLDS, topNames } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
 import { literal } from "./inline-marks.js";
+import { pastTrendSeries } from "../analysis/past-compare.js";
 import { displayCross, displayLevels, MERGE_NOTE, OMIT_NOTE } from "../narrative/small-groups.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
@@ -463,6 +464,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       noTest.length && B("past.notest", 1, `응답이 모두 같아 검정할 수 없는 문항(${noTest.length}개): ${noTest.map(change).join(", ")}`),
       ...past.nps.map(n => B(`past.nps.${n.key}`, 1, `${q(n.label)} 순추천지수(NPS)는 ${signed(n.past, 1)}점에서 ${signed(n.now, 1)}점으로 ${signed(n.diff, 1)}점 차이가 남(차이의 95% 신뢰구간 ${signed(n.ci[0], 1)}~${signed(n.ci[1], 1)}점)`)),
       past.mismatch.length && B("past.mismatch", 2, `척도나 점수 방향이 달라 비교하지 않은 문항: ${past.mismatch.map(q).join(", ")}`),
+      ...past.profiles.rows.filter(r => isSig(r)).map(r => B(`past.mix.${r.key}`, 1, `응답자의 ${r.label} 구성이 지난 조사와 유의하게 다름(차이가 가장 큰 항목: ${q(r.top.value)} ${f1(r.top.pastPct)}% → ${f1(r.top.nowPct)}%). 점수 차이에 구성 차이가 섞여 있을 수 있음`)),
       B("past.caution", 2, "두 조사의 응답자가 서로 다를 수 있어 개인의 변화로 볼 수 없고, 참여자 구성·운영 조건이 달라진 영향이 섞여 있어 차이를 사업의 효과로 단정할 수 없음"),
     ]);
     if (rows.length) {
@@ -480,6 +482,33 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       const shown = [...rows].sort((a, b) => b.overall - a.overall).slice(0, 12);
       push({ type: "figure", caption: "지난 조사와 이번 조사 점수(100점 환산)", chart: { kind: "groupedHbar", categories: shown.map(r => r.label), series: [{ name: "지난 조사", values: shown.map(r => r.past.score100) }, { name: "이번 조사", values: shown.map(r => r.now.score100) }], opts: { max: 100, valueFmt: f2 } },
         ...(rows.length > shown.length ? { notes: [`${rows.length}개 문항 중 앞 ${shown.length}개만 표시. 전체는 위 표 참고`] } : {}) });
+    }
+    if (past.profiles.rows.length) push({
+      type: "table", caption: "지난 조사와 응답자 구성 비교", unit: "(단위: 명, %)", compact: true,
+      columns: [{ weight: 1.3 }, { weight: 2, align: "LEFT" }, { weight: 1.3 }, { weight: 1.3 }, { weight: 1 }, { weight: 1 }],
+      rows: [["특성", "항목", "지난 조사", "이번 조사", "차이(%p)", "보정 p"].map(cellH), ...past.profiles.rows.flatMap(r => r.levels.map((l, i) => [
+        i === 0 ? { text: r.label, rowSpan: r.levels.length, bold: true } : null, { text: l.value, align: "LEFT" }, `${l.past}(${f1(l.pastPct)})`, `${l.now}(${f1(l.nowPct)})`, signed(l.diff, 1),
+        i === 0 ? { text: `${pText(sigP(r)).replace(/^p=?/, "")}${sigStar(sigP(r))}`, rowSpan: r.levels.length } : null,
+      ].filter(x => x !== null)))],
+      notes: ["주: 비율은 해당 문항에 답한 사람 기준. 카이제곱 검정의 유의확률을 특성끼리 Holm 방법으로 보정함. * p<.05, ** p<.01, *** p<.001",
+        past.profiles.rows.some(r => r.levels.some(l => l.merged)) && "어느 한 조사에서라도 5명 미만인 항목은 두 조사 모두 ‘기타’로 묶음"].filter(Boolean),
+    });
+    if (past.trend) {
+      const T = past.trend, last = T.surveys.length - 1, o3 = T.rows.find(r => r.overall && r.values.filter(Number.isFinite).length >= 3), path = v => T.surveys.map((s, i) => `${s.name} ${Number.isFinite(v[i]) ? `${f2(v[i])}점` : "자료 없음"}`).map(literal).join(" → ");
+      push(H(2, "조사별 추이"));
+      bullets([
+        o3 && B("past.trend.overall", 1, `${q(o3.label)}의 100점 환산 점수: ${path(o3.values)}`),
+        T.common && B("past.trend.common", 1, `모든 조사에 있는 세부 문항 ${T.common.k}개의 평균: ${path(T.common.values)}`),
+        B("past.trend.note", 2, "추이는 점수를 차례로 늘어놓은 것으로 통계 검정을 하지 않았으며, 유의성은 바로 앞 조사와의 비교 표에서만 판단함"),
+      ]);
+      const series = pastTrendSeries(T);
+      if (series.length) push({ type: "figure", caption: "조사별 점수 추이(100점 환산)", chart: { kind: "surveyTrend", data: { labels: T.surveys.map(s => `${s.name}(${s.n}명)`), series }, opts: { valueFmt: f2 } }, notes: ["세로축은 값이 있는 구간만 확대함"] });
+      const line = (label, values, fmt, bold) => [{ text: label, align: "LEFT", bold }, ...values.map((v, i) => ({ text: Number.isFinite(v) ? fmt(v) : "-", bold: bold || i === last }))];
+      push({
+        type: "table", caption: "문항별 점수 추이", unit: "(단위: 점)", compact: true, columns: [{ weight: 2.4, align: "LEFT" }, ...T.surveys.map(() => ({ weight: 1 }))],
+        rows: [[cellH("문항"), ...T.surveys.map(s => cellH(`${s.name}\n(${s.n}명)`))], ...[...T.rows].sort((a, b) => b.overall - a.overall).map(r => line(`${r.label}${r.kind === "post" ? "(사후)" : ""}`, r.values, f2, r.overall)), ...T.nps.map(n => line(`${n.label}(NPS)`, n.values, v => signed(v, 1), false))],
+        notes: ["주: 100점 환산 점수(NPS는 -100~+100점). ‘-’는 그 조사에 같은 문항이 없거나 척도가 다르거나 응답이 5명 미만인 경우"],
+      });
     }
   }
 
