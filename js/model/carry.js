@@ -13,6 +13,10 @@ export function mergeColumn(saved, fresh, { carry = false } = {}) {
   // 저장할 때 역할이 자동 판별 그대로였는지 남겨, 지금 기준으로 바꿀 만한 문항을 안내할 수 있게 한다
   delete col.autoWas;
   if (saved.role !== auto?.role && (saved.auto?.role === saved.role || saved.autoWas === saved.role)) col.autoWas = saved.role;
+  // 척도 범위도 마찬가지: 손대지 않은 범위가 지금 기준과 다르면 예전 자동값을 적어 둔다("1-7")
+  const span = s => (s ? `${s.min}-${s.max}` : "");
+  delete col.scaleWas;
+  if (saved.role === "likert" && auto?.role === "likert" && auto.labelSetId && span(saved.scale) !== span(auto.scale) && [span(saved.auto?.scale), saved.scaleWas].includes(span(saved.scale))) col.scaleWas = span(saved.scale);
   if (!carry) return col;
   // 지난 자료에 없던 보기 문구가 새로 나올 수 있어, 척도가 같으면 새로 찾은 문구의 점수도 함께 쓴다(지난 지정이 우선)
   const sameScale = saved.scale && fresh.scale && saved.scale.min === fresh.scale.min && saved.scale.max === fresh.scale.max;

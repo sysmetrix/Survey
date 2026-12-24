@@ -33,6 +33,7 @@ const SHOWN_LABELS = {
   agree_3: ["그렇지 않다", "보통", "그렇다"], satis_3: ["불만족", "보통", "만족"], help_3: ["도움이 되지 않았다", "보통", "도움이 되었다"], quality_3: ["미흡", "보통", "우수"], need_3: ["필요 없다", "보통", "필요하다"],
   mood_3: ["별로", "보통", "좋음"], taste_3: ["맛없다", "보통", "맛있다"], fun_3: ["재미없다", "보통", "재미있다"],
   mood5: ["매우 별로", "별로", "보통", "좋음", "매우 좋음"], taste5: ["매우 맛없다", "맛없다", "보통", "맛있다", "매우 맛있다"], fun5: ["매우 재미없다", "재미없다", "보통", "재미있다", "매우 재미있다"],
+  freq4: ["전혀 없다", "가끔", "자주", "항상"], agree6: ["전혀 그렇지 않다", "그렇지 않다", "약간 그렇지 않다", "약간 그렇다", "그렇다", "매우 그렇다"], satis6: ["매우 불만족", "불만족", "약간 불만족", "약간 만족", "만족", "매우 만족"],
   freq5: ["전혀 없다", "거의 없다", "가끔", "자주", "항상"],
   agree4_en: ["Strongly disagree", "Disagree", "Agree", "Strongly agree"],
   agree5_en: ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"],
@@ -50,7 +51,7 @@ const ALPHA_LEVEL_PHRASE = { "매우 우수": "매우 우수한 수준", "양호
 /** 문항 보기가 속한 라벨 세트. 숫자로만 받은 문항은 동의형으로 봄(기존 관행), 사전에 없는 보기는 null */
 function labelSetOf(col, min, max) {
   const map = col?.labelMap && Object.keys(col.labelMap).length ? col.labelMap : null;
-  if (!map) return LABEL_SETS.find(s => s.id === `agree${max - min + 1}`) || null;
+  if (!map) return max - min === 5 ? null : LABEL_SETS.find(s => s.id === `agree${max - min + 1}`) || null;
   const fits = s => { if (s.min !== min || s.max !== max) return false; const m = mapWithSet(Object.keys(map), s); return m.size > 0 && Object.entries(map).every(([raw, v]) => m.get(raw.trim()) === v); };
   return LABEL_SETS.find(s => s.id === col.labelSetId && fits(s)) || LABEL_SETS.find(fits) || null;
 }
@@ -67,7 +68,7 @@ export function levelLabels(col, min, max) {
   const raw = rawLabels(col, min, max);
   if (raw.every(Boolean)) return raw;
   const set = labelSetOf(col, min, max);
-  if (set) return SHOWN_LABELS[set.id] || set.levels.map(l => l[0]);
+  if (set) return SHOWN_LABELS[set.id] || set.shown || set.levels.map(l => l[0]);
   return raw.map((l, i) => l || `${min + i}점`);
 }
 
