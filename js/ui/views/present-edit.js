@@ -45,6 +45,8 @@ const entryOf = slideId => state.deckOverrides.bySlide[slideId];
 const elementsOf = slideId => entryOf(slideId)?.elements || [];
 const nextZ = slideId => Math.max(0, ...elementsOf(slideId).map(x => x.z || 1)) + 1;
 const titleOf = s => entryOf(s.id)?.text?.title ?? s.title;
+/** 자동 슬라이드 → 자유배치 요소(직접 고친 문구 포함). 순서가 바뀔 수 있어 쪽 번호는 넣지 않음 */
+const autoElements = s => elementsFromAutoSlide(s, { text: entryOf(s.id)?.text, org: state.settings.orgName || "" });
 const stripUndef = o => { for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k]; return o; };
 
 function patchEntry(slideId, patch) {
@@ -494,7 +496,7 @@ export const actions = {
   "pe-menu": el => { openMenu = openMenu === el.dataset.menu ? null : el.dataset.menu; refresh(); },
   "pe-detach": () => {
     const slide = currentSlide(); if (!slide) return;
-    patchEntry(slide.id, { mode: "custom", elements: elementsFromAutoSlide(slide) });
+    patchEntry(slide.id, { mode: "custom", elements: autoElements(slide) });
     selectedElId = null;
     commit();
   },
@@ -522,7 +524,7 @@ export const actions = {
     const order = effectiveDeckOrder(); // pe-add-slide 와 같은 이유로 새 슬라이드를 넣기 전에 순서를 굳힘
     const ns = blankCustomSlide();
     // 자유배치 슬라이드는 요소를 그대로, 자동 슬라이드는 자유배치로 바꾼 것과 같은 요소로 — 어느 쪽이든 새 id 를 발급한 사용자 슬라이드가 됨
-    const src = isCustomSlide(cur) ? elementsOf(cur.id) : elementsFromAutoSlide(cur);
+    const src = isCustomSlide(cur) ? elementsOf(cur.id) : autoElements(cur);
     ns.title = `${titleOf(cur)} (복사)`;
     const notes = Array.isArray(cur.notes) ? [...cur.notes] : [];
     const customSlides = { ...state.deckOverrides.customSlides, [ns.id]: { ...ns, notes } };

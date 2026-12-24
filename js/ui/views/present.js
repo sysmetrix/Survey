@@ -254,9 +254,10 @@ export const actions = {
       const title = state.settings.reportTitle || (slides[0] ? displayTitle(slides[0]) : "발표 자료");
       const rasterizeChart = async el => {
         if (!el.chart) return null;
-        const { svg } = chartSvg({ ...el.chart, opts: { ...(el.chart.opts || {}), theme: "light" } });
-        const w = Math.max(240, Math.round(el.w / 100 * 1280)), h = Math.max(160, Math.round(el.h / 100 * 720));
-        return svgToPng(svg, w, h, 2);
+        const { svg, width, height } = chartSvg({ ...el.chart, opts: { ...(el.chart.opts || {}), theme: "light" } });
+        // 그래프 원래 비율로 그리고(pptx/writer.js 가 상자 가운데에 맞춤), 상자에 들어갈 크기의 2배로 선명하게
+        const k = Math.min(el.w / 100 * 1280 / width, el.h / 100 * 720 / height);
+        return svgToPng(svg, width, height, Math.max(0.5, k * 2));
       };
       const bytes = await renderPptx(slides, state.deckOverrides, {
         title, creator: state.settings.author || "", settings: state.settings, rasterizeChart, JSZip: await loadJSZip(),
