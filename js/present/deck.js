@@ -8,7 +8,7 @@ import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText, kpiDiffText, kpiPastText } from "../report/build-report.js";
 import { displayCross, MERGED_LABEL } from "../narrative/small-groups.js";
-import { choiceItems, score100, currentNps, npsHeadline } from "../analysis/items.js";
+import { choiceItems, inScaleOrder, score100, currentNps, npsHeadline } from "../analysis/items.js";
 import { koDate } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
 import { measurementResults } from "../evaluation/measurement-results.js";
@@ -203,8 +203,8 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
       type: "chart", section: "선택 문항",
       title: tied.length > 2 && tied.length === m.options.length ? `${q(short(m.label, 24))}에 대한 답이 고르게 나뉩니다` : `${etc ? "기타를 빼면 " : ""}${josa(tied.length > 2 ? `${q(short(top.option, 18))} 등 ${tied.length}개 항목` : tied.map(o => q(short(o.option, 18))).join(", "), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%로 가장 많습니다`,
       subtitle: m.label,
-      chart: { kind: "hbar", data: m.options.slice(0, 10).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, width: 900, labelWidth: 280, unit: "%", valueFmt: f1 } },
-      notes: m.options.map(o => `${o.option}: ${o.n}명(${f1(o.pct)}%)`),
+      chart: { kind: "hbar", data: inScaleOrder(m).slice(0, 10).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, width: 900, labelWidth: 280, unit: "%", valueFmt: f1 } },
+      notes: inScaleOrder(m).map(o => `${o.option}: ${o.n}명(${f1(o.pct)}%)`),
       source: `응답자 ${m.answered}명${m.one ? "" : " · 복수응답으로 합계가 100%를 넘을 수 있음"}`,
     });
   });

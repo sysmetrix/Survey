@@ -3,7 +3,7 @@
 import { applySavedCodebook } from "../model/codebook.js";
 import { buildSurvey } from "../model/survey.js";
 import { analyzeSurvey } from "./run.js";
-import { currentNps, naturalOrder, score100 } from "./items.js";
+import { currentNps, sortValues, score100 } from "./items.js";
 import { welchFromStats } from "../stats/ttest.js";
 import { holm } from "../stats/adjust.js";
 import { chiSquare } from "../stats/categorical.js";
@@ -152,7 +152,7 @@ function compareProfiles(A, past, codebook) {
     if (!o || r.levels.length > MAX_LEVELS) continue;
     const now = new Map(r.levels.map(l => [str(l.value, 100), l.n])), name = levelNames([...now.keys()], [...o.levels.map(l => l.value), ...(o.small?.of || [])]);
     const old = new Map(o.levels.map(l => [name(l.value), l.n])), small = new Set((o.small?.of || []).map(name));
-    const all = [...new Set([...now.keys(), ...old.keys(), ...small])].sort(naturalOrder);
+    const all = sortValues([...new Set([...now.keys(), ...old.keys(), ...small])]);
     const nNow = [...now.values()].reduce((s, n) => s + n, 0), nPast = [...old.values()].reduce((s, n) => s + n, 0) + (o.small?.n || 0);
     if (nNow < MIN_SHOWN_N || nPast < MIN_SHOWN_N) continue;
     const both = all.filter(v => now.has(v) && (old.has(v) || small.has(v)));

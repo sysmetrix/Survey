@@ -1,4 +1,5 @@
 // 문항·영역·신뢰도·NPS·복수응답·응답자 특성 분석
+import { inOrder } from "../model/ordinal.js";
 import { describe, frequency, mean, sum } from "../stats/descriptive.js";
 import { cronbachAlpha } from "../stats/reliability.js";
 import { round, maskPII } from "../core/util.js";
@@ -176,6 +177,12 @@ export function choiceItems(A, codebook) {
   return [...(A.single || []).map(m => ({ ...m, one: true })), ...(A.multi || [])].filter(m => m.options.length).sort((a, b) => (at.get(a.key) ?? 0) - (at.get(b.key) ?? 0));
 }
 
+/** 표와 그래프에 싣는 보기 순서: '없다 · 1~2번 · 3번 이상'처럼 순서가 있으면 설문지 순서로, 없으면 많은 순. options 는 늘 많은 순이다 */
+export function inScaleOrder(m) {
+  const order = m.one || m.ordinal ? inOrder(m.options.map(o => o.option)) : null;
+  return order ? order.map(name => m.options.find(o => o.option === name)) : m.options;
+}
+
 /** 선택형: 보기에서 하나를 고른 의견 문항 (분모: 해당 문항 응답자) */
 export function singleStats(survey, col) {
   const by = new Map();
@@ -199,9 +206,13 @@ export function respondentProfile(survey, col) {
   const counts = new Map();
   valid.forEach(x => counts.set(x, (counts.get(x) || 0) + 1));
   const levels = [...counts.entries()].map(([value, n]) => ({ value, n, pct: n / survey.n * 100 }));
-  levels.sort((a, b) => naturalOrder(a.value, b.value));
+  const order = sortValues(levels.map(l => l.value));
+  levels.sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
   return { key: col.key, label: col.label, n: survey.n, valid: valid.length, missing: survey.n - valid.length, levels };
 }
+
+/** 응답자 특성의 값 정렬: '1년 미만 · 1~2년 · 3년 이상'처럼 순서가 있으면 그 순서로 */
+export const sortValues = list => inOrder(list) || [...list].sort(naturalOrder);
 
 const ORDER_HINTS = ["초", "중", "고", "대", "남", "여"];
 /** "중1 < 중2 < 고1", "초등 < 중등 < 고등", "10대 < 20대" 등 자연 정렬 */
