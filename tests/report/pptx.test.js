@@ -11,6 +11,7 @@ import { analyzeSurvey } from "../../js/analysis/run.js";
 import { buildDeck } from "../../js/present/deck.js";
 import { elementsFromAutoSlide } from "../../js/present/edit/detach.js";
 import { buildPptx } from "../../js/report/pptx/package.js";
+import { renderPptx } from "../../js/report/render-pptx.js";
 import { validatePptx } from "../../js/report/pptx/validate.js";
 import { buildSlideXml, imageSize } from "../../js/report/pptx/writer.js";
 import { escText, escAttr } from "../../js/report/pptx/xml.js";
@@ -159,13 +160,13 @@ test("text 요소: 글꼴·기울임·밑줄·취소선·줄간격·세로정렬
   assert.match(xml, /<a:solidFill><a:srgbClr val="FFEE00"><a:alpha val="80000"\/>/, "배경 채우기");
   assert.match(xml, /<a:ln w="25400">/, "테두리 2px");
   assert.match(xml, /lIns="73152" tIns="73152"/, "배경·테두리가 있으면 안쪽 여백(슬라이드 폭 0.6%)");
-  assert.match(xml, /<a:pPr algn="ctr">/);
+  assert.match(xml, /<a:pPr algn="ctr" latinLnBrk="0">/);
 });
 
 test("text 요소: 새 필드가 없으면 예전과 같은 출력(anchor=t, 여백 0, lnSpc 없음, 배경 없음)", async () => {
   const xml = await sldXml([{ ...base, id: "t", kind: "text", markup: "그냥 글", fontSize: 1.8 }]);
   assert.match(xml, /<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t">/);
-  assert.match(xml, /<a:pPr algn="l"><a:buNone\/><\/a:pPr>/);
+  assert.match(xml, /<a:pPr algn="l" latinLnBrk="0"><a:buNone\/><\/a:pPr>/);
   assert.match(xml, /<a:prstGeom prst="rect"><a:avLst\/><\/a:prstGeom><a:noFill\/><a:ln><a:noFill\/><\/a:ln>/);
   assert.equal(xml.includes("lnSpc"), false);
   assert.equal(xml.includes("<p:bg>"), false);
@@ -343,4 +344,22 @@ test("발표자 노트: validatePptx 가 노트 연결 오류(짝·콘텐츠 타
   assert.ok(errs((p, t) => (p === "[Content_Types].xml" ? t.replace(/<Override PartName="\/ppt\/theme\/theme2\.xml"[^>]*\/>/, "") : t)).some(e => /theme Override 없음/.test(e)), "theme2 콘텐츠 타입 누락");
   assert.ok(errs((p, t) => (p === "ppt/presentation.xml" ? t.replace(/<p:notesMasterIdLst>.*<\/p:notesMasterIdLst>/, "") : t)).some(e => /notesMasterIdLst 가 없음/.test(e)), "notesMasterIdLst 누락");
   assert.ok(errs((p, t) => (p.startsWith("ppt/notes") || p === "ppt/theme/theme2.xml" ? null : t)).some(e => /notesMasterIdLst 가 있는데 노트 파트가 없음|notesMaster 대상 없음|Target 없음/.test(e)), "notesMasterIdLst 만 남음");
+});
+
+test("차트 그림은 상자에 늘리지 않고 원래 비율로 가운데에 놓임", async () => {
+  // 200×100 PNG 헤더(비율 2:1)를 정사각형에 가까운 상자에 넣음
+  const png = new Uint8Array(32); png.set([0x89, 0x50, 0x4e, 0x47]); png[19] = 200; png[23] = 100;
+  const { xml } = await buildSlideXml({ elements: [{ id: "c", kind: "chart", x: 0, y: 0, w: 50, h: 100, rot: 0, z: 1, chart: { kind: "hbar", data: [{ label: "가", value: 1 }], opts: {} } }] }, { rasterizeChart: async () => ({ png }) });
+  const [, y, cx, cy] = /<a:off x="0" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/><\/a:xfrm><a:prstGeom/.exec(xml).map(Number);
+  assert.equal(cx / cy, 2);
+  assert.equal(y, Math.round((SLIDE_H_EMU - cy) / 2));
+});
+
+test("renderPptx: 직접 고친 제목이 들어가고, 기본(공문서형) 설정에서는 고딕 글꼴을 씀", async () => {
+  const slides = [{ id: "a", type: "end", section: "", title: "자동 제목", notes: [] }];
+  const run = async settings => (await JSZip.loadAsync(await renderPptx(slides, { bySlide: { a: { mode: "auto", text: { title: "고친 제목" } } } }, { JSZip, settings, rasterizeChart: async () => null }))).file("ppt/slides/slide1.xml").async("string");
+  const xml = await run({});
+  assert.ok(xml.includes("고친 제목") && !xml.includes("자동 제목"));
+  assert.match(xml, /typeface="맑은 고딕"/);
+  assert.match(await run({ fontPreset: "nanum" }), /typeface="나눔고딕"/);
 });

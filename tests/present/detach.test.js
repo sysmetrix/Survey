@@ -37,7 +37,7 @@ test("elementsFromAutoSlide: 모든 슬라이드 타입이 화면 안 요소로 
       assert.ok(el.y >= 0 && el.y <= 100, `${s.id} ${el.id} y=${el.y}`);
       assert.ok(el.w > 0 && el.x + el.w <= 100.01, `${s.id} ${el.id} x+w=${el.x + el.w}`);
       assert.ok(el.h > 0 && el.y + el.h <= 100.01, `${s.id} ${el.id} y+h=${el.y + el.h}`);
-      assert.ok(["text", "chart", "image", "shape"].includes(el.kind));
+      assert.ok(["text", "richtext", "chart", "image", "shape"].includes(el.kind));
       if (el.kind === "text") assert.equal(typeof el.markup, "string");
       if (el.kind === "chart") assert.ok(el.chart && el.chart.kind);
     }
@@ -53,11 +53,34 @@ test("elementsFromAutoSlide: hero 타입의 33/67 분할 좌표 고정값(css/pr
   assert.ok(hero, "hero 슬라이드가 있어야 함");
   const els = elementsFromAutoSlide(hero);
   const PAD_X = 5.2, FULL_W = 100 - PAD_X * 2;
-  const rightX = PAD_X + FULL_W * 0.33 + 1.3;
+  const rightX = PAD_X + FULL_W * 0.33 + 2.6; // .s-body gap 2.6cqw
   const chartEl = els.find(e => e.kind === "chart");
   assert.ok(chartEl, "hero 에 차트 요소가 있어야 함");
   assert.equal(Math.round(chartEl.x * 100) / 100, Math.round(rightX * 100) / 100, "차트는 33% 지점 오른쪽에서 시작");
   const valueEl = els.find(e => e.kind === "text" && String(e.markup).includes(String(hero.hero.value)));
   assert.ok(valueEl, "핵심 수치 텍스트 요소가 있어야 함");
   assert.equal(valueEl.x, PAD_X, "핵심 수치는 왼쪽 여백에서 시작");
+});
+
+const long = "아주 긴 제목이 들어와도 아래 부제와 겹치지 않아야 하고 단어 중간에서 끊기지 않아야 합니다 ".repeat(3).trim();
+const overlap = (a, b) => a.x < b.x + b.w - 0.01 && b.x < a.x + a.w - 0.01 && a.y < b.y + b.h - 0.01 && b.y < a.y + a.h - 0.01;
+const texts = els => els.filter(e => e.kind === "text" || e.kind === "richtext" || e.kind === "chart");
+
+test("elementsFromAutoSlide: 글·차트 상자끼리 겹치지 않음(샘플 전체와 긴 제목)", async () => {
+  const deck = [...await deckFor("2026_진로탐색_사전사후.xlsx"), ...await deckFor("2026_청소년센터_만족도_구글폼.csv")];
+  for (const s of deck) for (const text of [{}, { title: long }]) {
+    const els = texts(elementsFromAutoSlide(s, { text, org: "소속 기관", index: 1, total: 12 }));
+    for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) assert.ok(!overlap(els[i], els[j]), `${s.id}: '${els[i].markup ?? els[i].kind}' 와 '${els[j].markup ?? els[j].kind}' 겹침`);
+    for (const el of els) assert.ok(el.y >= 0 && el.y + el.h <= 100.01, `${s.id}: 화면 밖`);
+  }
+});
+
+test("elementsFromAutoSlide: 직접 고친 문구와 출처·쪽 번호가 들어가고, 인용문 연락처는 가려짐", () => {
+  const s = { id: "v", type: "voice", section: "참여자 목소리", title: "자동 제목", source: "출처 문구", quotes: { positive: ["010-1234-5678 로 연락 주세요"], improve: [] } };
+  const all = els => els.map(e => e.markup || "").join("\n");
+  const out = all(elementsFromAutoSlide(s, { text: { title: "고친 제목" }, org: "소속 기관", index: 2, total: 9 }));
+  assert.ok(out.includes("고친 제목") && !out.includes("자동 제목"));
+  assert.ok(out.includes("출처 문구") && out.includes("소속 기관 · 3 / 9"));
+  assert.ok(!out.includes("1234-5678"));
+  assert.ok(!all(elementsFromAutoSlide(s)).includes(" / "), "편집용으로 바꿀 때는 쪽 번호를 굳히지 않음");
 });

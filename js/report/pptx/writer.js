@@ -66,6 +66,7 @@ function runXml(text, marks, sz, fontName, opacity = 1) {
   return `<a:r><a:rPr ${attrs.join(" ")}>${fill}${font}</a:rPr><a:t>${escText(text)}</a:t></a:r>`;
 }
 
+const BULLET_INDENT = sz => Math.round(sz * 127 * 1.1); // 글자 크기(pt×100)의 1.1배 폭(EMU)
 const BULLET_PPR = `<a:buFont typeface="Arial"/><a:buChar char="•"/>`;
 
 /** 한 문단(줄) → <a:p> — 보고서와 같은 표식 문자열의 굵게·색 등을 <a:r> 런으로 옮김. 요소 전체 서식(기울임·밑줄·취소선·줄간격·투명도)도 여기서 적용 */
@@ -75,7 +76,7 @@ function lineParagraphXml(line, { sz, algn, weight, color, fontName, bullet, ita
     ? runs.map(r => runXml(r.text, { bold: r.bold || weight === "bold", italic: r.italic || italic, underline: r.underline || underline, strike: r.strike || strike, color: r.color || color }, sz, fontName, opacity)).join("")
     : `<a:endParaRPr lang="ko-KR" sz="${sz}" dirty="0"/>`;
   const spacing = (lnSpcPct ? `<a:lnSpc><a:spcPct val="${lnSpcPct * 1000}"/></a:lnSpc>` : "") + (spcAft ? `<a:spcAft><a:spcPts val="${spcAft}"/></a:spcAft>` : "");
-  const pPr = bullet ? `<a:pPr algn="${algn}" marL="228600" indent="-228600">${spacing}${BULLET_PPR}</a:pPr>` : `<a:pPr algn="${algn}">${spacing}<a:buNone/></a:pPr>`;
+  const pPr = bullet ? `<a:pPr algn="${algn}" marL="${BULLET_INDENT(sz)}" indent="-${BULLET_INDENT(sz)}" latinLnBrk="0">${spacing}${BULLET_PPR}</a:pPr>` : `<a:pPr algn="${algn}" latinLnBrk="0">${spacing}<a:buNone/></a:pPr>`;
   return `<a:p>${pPr}${body}</a:p>`;
 }
 
@@ -222,9 +223,9 @@ function picXml(el, rId, dims) {
   const isImage = el.kind === "image";
   const box = { x: pctToEmuX(el.x), y: pctToEmuY(el.y), cx: Math.max(1, pctToEmuX(el.w)), cy: Math.max(1, pctToEmuY(el.h)) };
   let srcRect = "";
-  if (isImage && dims) {
+  if (dims) {
     const boxAspect = box.cx / box.cy, imgAspect = dims.w / dims.h;
-    if (el.fit === "contain") {
+    if (!isImage || el.fit === "contain") { // 차트는 화면처럼 항상 비율 유지(늘리면 글자가 찌그러짐)
       if (imgAspect > boxAspect) { const cy = Math.max(1, Math.round(box.cx / imgAspect)); box.y += Math.round((box.cy - cy) / 2); box.cy = cy; }
       else { const cx = Math.max(1, Math.round(box.cy * imgAspect)); box.x += Math.round((box.cx - cx) / 2); box.cx = cx; }
     } else if (el.fit !== "fill") { // 기본(cover)
@@ -274,7 +275,7 @@ export async function buildSlideXml(entry, { fontName, rasterizeChart } = {}) {
       relSeq += 1;
       const relId = `rId${relSeq}`;
       images.push({ relId, bytes, ext });
-      parts.push(picXml(el, relId, el.kind === "image" ? imageSize(bytes) : null));
+      parts.push(picXml(el, relId, imageSize(bytes)));
     } else if (el.kind === "table") {
       parts.push(tableXml(el));
     } else {
