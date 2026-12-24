@@ -234,11 +234,11 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
     add({ id: "voice",
       type: "voice", section: "참여자 목소리",
       title: topTheme ? themes[1]?.negative === topTheme.negative ? `개선 의견은 ${q(topTheme.name)}, ${q(themes[1].name)} 관련이 많습니다(각 ${topTheme.negative}건)` : `개선 의견은 ${q(topTheme.name)} 관련이 가장 많습니다(${topTheme.negative}건)` : `긍정 의견이 ${positiveTx.types.positive}건 모였습니다`,
-      subtitle: `${q(improveTx.label)} 응답 ${improveTx.nSubstantive}건 자동 분류`,
+      subtitle: `${q(improveTx.label)} 응답 ${improveTx.nSubstantive}건 ${improveTx.nReviewed || positiveTx.nReviewed ? "자동 분류 후 담당자 수정" : "자동 분류"}`,
       chart: themes.length ? { kind: "hbar", data: themes.map(th => ({ label: th.name, value: th.negative })), opts: { width: 560, labelWidth: 150, unit: "건", valueFmt: v => String(Math.round(v)) } } : null,
       quotes: { positive: positiveTx.quotes.positive.slice(0, 2), improve: improveTx.quotes.improve.slice(0, 2) },
       notes: texts.map(tx => `${tx.label}: 긍정 ${tx.types.positive}, 개선·건의 ${tx.types.negative + tx.types.suggestion}, 주요 키워드 ${tx.keywords.slice(0, 6).map(k => k.word).join(", ")}`),
-      source: "키워드 규칙 기반 자동 분류 · 원문 검토 권장",
+      source: texts.some(tx => tx.nReviewed) ? "키워드 규칙 기반 자동 분류를 담당자가 고침" : "키워드 규칙 기반 자동 분류 · 원문 검토 권장",
     });
   }
 

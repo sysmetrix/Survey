@@ -8,15 +8,14 @@ import { ROLES } from "../../model/detect.js";
 import { DESIGN_LABELS } from "../../model/codebook.js";
 import { maskPII } from "../../core/util.js";
 import { pastCard, pastActions } from "../past-compare.js";
-import { esc, option } from "../util.js";
+import { textTab, textActions } from "../text-review.js";
+import { esc } from "../util.js";
 import { go, refresh } from "../router.js";
 import { icon } from "../icons.js";
 import { resolvedTheme } from "../theme.js";
 import { isFeatureOn, isAdminPreview } from "../../admin/flags-client.js";
 import { representativenessCheck, REP_DIFF_CAUTION } from "../../analysis/representativeness.js";
 
-const TYPE_LABEL = { positive: "긍정", negative: "부정", suggestion: "건의", neutral: "기타", none: "없음" };
-let textFilter = { col: "", type: "", q: "" };
 let tabsScrollLeft = 0; // 탭(장) 가로 스크롤 위치 — 탭 클릭마다 화면 전체가 다시 그려져도 유지
 
 /** 매 렌더 뒤 호출(main.js) — 새로 그려진 .tabs 에 이전 가로 스크롤 위치를 되돌림 */
@@ -57,23 +56,6 @@ function cards(r) {
   return `<div class="cards">${c.map(([title, v, s, tone]) => `<div class="kcard${tone ? ` t-${tone}` : ""}"><span>${esc(title)}</span><b>${esc(v)}</b><small>${esc(s)}</small></div>`).join("")}</div>`;
 }
 
-function textTab(r) {
-  const A = r.analysis;
-  if (!A.text.length) return `<p class="muted">주관식 문항이 없습니다.</p>`;
-  const tx = A.text.find(t => t.key === textFilter.col) || A.text[0];
-  const list = tx.responses.filter(x => (!textFilter.type || x.type === textFilter.type) && (!textFilter.q || x.text.includes(textFilter.q)));
-  return `<div class="row gap wrap">
-      <select class="in" data-change="tx-col" aria-label="주관식 문항 선택">${A.text.map(t => option(t.key, t.label, t.key === tx.key)).join("")}</select>
-      <input class="in" placeholder="검색어" value="${esc(textFilter.q)}" data-change="tx-q" aria-label="${esc(tx.label)} 응답 검색">
-    </div>
-    <div class="seg-filter" role="group" aria-label="응답 유형 필터">
-      <button class="seg-btn${textFilter.type ? "" : " on"}" data-act="tx-type-set" data-type="">전체<span class="n">${tx.responses.length}</span></button>
-      ${Object.entries(TYPE_LABEL).map(([k, v]) => `<button class="seg-btn${textFilter.type === k ? " on" : ""}" data-act="tx-type-set" data-type="${k}">${v}<span class="n">${tx.types[k]}</span></button>`).join("")}
-    </div>
-    <p class="small muted">${list.length}건 · 전화·이메일·직함과 함께 적힌 이름은 자동 가림(빠질 수 있으니 직접 확인) · 분류는 규칙 기반이므로 원문과 함께 검토하세요.</p>
-    <ul class="responses" tabindex="0" aria-label="주관식 응답 목록">${list.slice(0, 500).map(x => `<li><span class="badge ${x.type === "positive" ? "ok" : x.type === "negative" || x.type === "suggestion" ? "bad" : "muted"}">${TYPE_LABEL[x.type]}</span> ${esc(x.text)}</li>`).join("")}</ul>`;
-}
-
 function repHtml(sv, cb) {
   if (!isFeatureOn("respondentRepresentativeness")) return "";
   const rep = representativenessCheck(sv, cb.columns);
@@ -111,13 +93,13 @@ export function render({ sub }) {
   const r = compute();
   const chapters = splitChapters(reportBlocks());
   const tabs = [{ key: "summary", title: "요약" }, ...chapters.filter(c => c.key !== "summary").map(c => ({ key: c.key, title: c.title }))];
-  if (r.analysis.text.length) tabs.push({ key: "__text", title: "주관식 원문" });
+  if (r.analysis.text.length) tabs.push({ key: "__text", title: "주관식 원문·분류" });
   tabs.push({ key: "__quality", title: "자료 품질·상관" });
   const cur = tabs.find(t => t.key === sub) || tabs[0];
   let body;
   if (cur.key === "__text") body = textTab(r);
   else if (cur.key === "__quality") body = qualityTab(r);
-  else body = `<div class="paper view">${blocksToHtml(chapters.find(c => c.key === cur.key)?.blocks || [], { theme: resolvedTheme(), headingBase: 2 })}</div>`;
+  else body = `${cur.key === "주관식 응답 분석" ? `<p class="row gap wrap small muted">자동 분류가 맞는지 원문을 읽고 고칠 수 있습니다. <button class="btn sm" data-act="goto" data-to="dash" data-sub="__text">원문 보고 분류 고치기</button></p>` : ""}<div class="paper view">${blocksToHtml(chapters.find(c => c.key === cur.key)?.blocks || [], { theme: resolvedTheme(), headingBase: 2 })}</div>`;
   return `
   <div class="page-head">
     <div><h1>분석 결과</h1><p class="small muted">${esc(state.dataset.fileName)} · 계산 ${r.ms}ms · 그래프에 마우스를 올리면 값이 보입니다</p></div>
@@ -136,9 +118,7 @@ export function render({ sub }) {
 
 export const actions = {
   ...pastActions,
-  "tx-col": el => { textFilter.col = el.value; refresh(); },
-  "tx-type-set": el => { textFilter.type = el.dataset.type; refresh(); },
-  "tx-q": el => { textFilter.q = el.value.trim(); refresh(); },
+  ...textActions,
   exclude: () => { state.excludeStraight = true; invalidate(); refresh(); },
 };
 export { go, maskPII };

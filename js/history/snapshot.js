@@ -99,6 +99,10 @@ export function diffEditable(older, newer) {
       if (!same(o.labelMap, c.labelMap)) add("데이터 설정", `${name} 보기 점수 변경`);
     }
     if (!same(ca.pairing?.confirmed, cbk.pairing?.confirmed)) add("데이터 설정", "사전·사후 매칭 확정 변경");
+    const flat = cb => new Map(Object.entries(cb.textReview || {}).flatMap(([k, m]) => Object.entries(m || {}).map(([id, v]) => [`${k}|${id}`, v])));
+    const ra = flat(ca), rb = flat(cbk), nText = [...new Set([...ra.keys(), ...rb.keys()])].filter(k => !same(ra.get(k), rb.get(k))).length;
+    if (nText) add("데이터 설정", `주관식 분류·대표 의견 ${nText}건 고침`);
+    if (!same(ca.textThemes || [], cbk.textThemes || [])) add("데이터 설정", "주관식 주제 추가·삭제");
   }
   if (!!a.excludeStraight !== !!b.excludeStraight) add("데이터 설정", `불성실 응답 ${b.excludeStraight ? "제외" : "포함"}`);
   if (!same(a.past, b.past)) add("데이터 설정", b.past ? `지난 조사 비교: ${[b.past, ...(b.past.earlier || [])].map(x => q(short(x.name))).join(", ")}` : "지난 조사 비교 뺌");

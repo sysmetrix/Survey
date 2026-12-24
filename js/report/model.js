@@ -49,6 +49,8 @@ export function finalizeBlocks(blocks, { overrides = {}, hidden = new Set(), hid
       b.display = b.number ? `${b.number} ${b.text}` : b.text;
     }
     if (b.type === "bullets") b.items = b.items.filter(it => !hidden.has(it.key)).map(it => ({ ...it, text: withPeriod(it.text, it.frag) })).map(applyOverride);
+    // 대표 의견을 모두 뺐으면 '대표 의견(긍정)' 같은 제목만 남기지 않는다
+    if (b.type === "bullets") b.items = b.items.filter(it => !/^text\..+\.q[pi]$/.test(it.key || "") || b.items.some(x => x.key !== it.key && x.key?.startsWith(it.key) && QUOTE_KEY.test(x.key)));
     if (b.type === "box") b.lines = b.lines.filter(it => !hidden.has(it.key)).map(it => ({ ...it, text: withPeriod(it.text, it.frag) })).map(applyOverride);
     if (b.type === "paragraph") { b.text = withPeriod(b.text); Object.assign(b, applyOverride(b)); }
     if (b.type === "table") { tbl++; b.number = tbl; b.display = `<표 ${tbl}> ${b.caption}`; if (b.notes) b.notes = b.notes.map(withPeriod); }

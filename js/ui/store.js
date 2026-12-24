@@ -1,8 +1,10 @@
 // 앱 상태 저장소 + 분석 파이프라인 (브라우저 전용 계층이지만 DOM 미사용)
 import { buildCodebook, applySavedCodebook, lintCodebook, dataSheetCandidates } from "../model/codebook.js";
 import { buildSurvey } from "../model/survey.js";
-import { analyzeSurvey } from "../analysis/run.js";
+import { analyzeSurvey, analyzeTexts } from "../analysis/run.js";
 import { cleanPast, comparePast, pastList } from "../analysis/past-compare.js";
+import { editReview, followQuotes } from "../analysis/text-review.js";
+import { literal } from "../report/inline-marks.js";
 import { withPastActuals } from "../evaluation/past-kpi.js";
 import { readBusinessFromDataset } from "../evaluation/business-sheet.js";
 import { emptyLogicModel, normalizeLogicModel } from "../evaluation/logic-model.js";
@@ -210,10 +212,15 @@ const analysisDataKey = () => JSON.stringify([state.dataset?.fileName ?? "", sta
 
 /** 통계 계산(가장 오래 걸림) 결과 보관 — 기관명·성과지표·문장처럼 통계와 무관한 변경에서는 다시 계산하지 않는다.
  *  코드북은 화면에서 제자리 수정되므로 객체가 아니라 내용으로 비교한다. */
-let statsCache = { dataset: null, key: "", value: null };
+let statsCache = { dataset: null, key: "", textKey: "", value: null };
 function computeStats() {
-  const cb = state.codebook, key = JSON.stringify([cb, state.excludeStraight, state.settings.scoreBasis]);
-  if (statsCache.dataset === state.dataset && statsCache.key === key) return statsCache.value;
+  // 주관식 분류를 고칠 때는 점수 통계를 다시 계산하지 않고 주관식 부분만 바꾼다
+  const cb = state.codebook, { textReview, textThemes, ...rest } = cb;
+  const key = JSON.stringify([rest, state.excludeStraight, state.settings.scoreBasis]), textKey = JSON.stringify([textReview, textThemes]);
+  if (statsCache.dataset === state.dataset && statsCache.key === key) {
+    if (statsCache.textKey !== textKey) statsCache = { ...statsCache, textKey, value: { ...statsCache.value, analysis: { ...statsCache.value.analysis, text: analyzeTexts(statsCache.value.survey, cb) } } };
+    return statsCache.value;
+  }
   let survey = buildSurvey(state.dataset, cb);
   const straight = survey.straightLiners.length;
   let excludedCount = 0;
@@ -223,7 +230,7 @@ function computeStats() {
   }
   const analysis = analyzeSurvey(survey, { scoreBasis: state.settings.scoreBasis });
   if (excludedCount) analysis.meta.straightLiners = straight;
-  statsCache = { dataset: state.dataset, key, value: { survey, analysis, straight, excludedCount } };
+  statsCache = { dataset: state.dataset, key, textKey, value: { survey, analysis, straight, excludedCount } };
   return statsCache.value;
 }
 
@@ -247,6 +254,21 @@ export function compute() {
     state.results.visibilityKey = visibilityKey;
     state.dirty = false;
   return state.results;
+}
+
+/** 주관식 수정을 적용한다. 숨기거나 고친 인용문은 같은 글을 따라가게 하고, 더는 실리지 않는 글은 다시 나타나지 않게 '싣지 않기'로 남긴다 */
+export function updateTextReview(change) {
+  const first = compute(), before = first.blocksRaw, literalOf = t => `“${literal(t)}”`;
+  const wasPicked = new Set(first.analysis.text.flatMap(tx => tx.responses.filter(x => x.quote > 0).map(x => `${tx.key}|${x.id}`)));
+  change(state.codebook);
+  invalidate();
+  const r = compute(), all = r.analysis.text.flatMap(tx => tx.responses.map(x => ({ ...x, col: tx.key })));
+  const moved = followQuotes(before, r.blocksRaw, state, new Set(all.filter(x => x.quote > 0 && !wasPicked.has(`${x.col}|${x.id}`)).map(x => literalOf(x.text))));
+  Object.assign(state, { hidden: moved.hidden, overrides: moved.overrides, overrideBase: moved.overrideBase });
+  const gone = new Set(moved.dropped);
+  let review = state.codebook.textReview;
+  for (const x of all) if (gone.has(literalOf(x.text)) && x.quote === 0) review = editReview(review, x.col, x.id, { quote: -1 });
+  if (review !== state.codebook.textReview) { state.codebook.textReview = review; invalidate(); compute(); }
 }
 
 /** 발표 슬라이드: 분석 결과가 바뀔 때만 다시 구성(자동 생성분만, 순서·숨김·사용자 슬라이드는 반영 전) */
