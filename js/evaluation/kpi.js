@@ -2,7 +2,7 @@
 import { mean } from "../stats/descriptive.js";
 import { DEFAULT_THRESHOLDS, judgeWord } from "../narrative/vocab.js";
 import { normKey } from "../model/detect.js";
-import { currentNps, npsTimeTag, wilsonCi } from "../analysis/items.js";
+import { currentNps, npsTimeTag, wilsonCi, bandNote } from "../analysis/items.js";
 import { round } from "../core/util.js";
 
 export const METRICS = {
@@ -185,8 +185,8 @@ export function kpiActual(kpi, analysis, codebook) {
     const group = kpi.metric !== "score100" ? null : tgt.type === "all" ? analysis.total : tgt.type === "domain" ? analysis.domains?.find(d => d.id === tgt.ids[0]) : null;
     if (group && Number.isFinite(group.score100)) return { value: group.score100, n: group.n, facts: `${items.length === 1 ? items[0].label : `${tgt.label} ${items.length}개 문항의 응답자별 평균`} (n=${group.n}, ${m.formula})` };
     const vals = items.map(it => it[kpi.metric]);
-    const n = Math.min(...items.map(it => it.n));
-    return { value: mean(vals), n, ci: kpi.metric === "top2" && items.length === 1 ? items[0].top2Ci : null, facts: `${items.length === 1 ? items[0].label : `${tgt.label} ${items.length}개 문항 평균`} (n=${n}, ${m.formula})` };
+    const n = Math.min(...items.map(it => it.n)), band = kpi.metric === "top2" ? bandNote(items) : "";
+    return { value: mean(vals), n, ci: kpi.metric === "top2" && items.length === 1 ? items[0].top2Ci : null, facts: `${items.length === 1 ? items[0].label : `${tgt.label} ${items.length}개 문항 평균`} (n=${n}, ${m.formula}${band ? `, ${band}` : ""})` };
   }
 
   // 사전·사후

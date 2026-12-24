@@ -2,7 +2,7 @@
 import { state, compute, invalidate, chooseDataSheet, carryStatus, linkCarriedColumn, restartWithoutCarry } from "../store.js";
 import { pastActions } from "../past-compare.js";
 import { ROLES, normKey, multiOptions } from "../../model/detect.js";
-import { DESIGN_LABELS, rawColumn, dataSheetCandidates } from "../../model/codebook.js";
+import { DESIGN_LABELS, rawColumn, dataSheetCandidates, isThree } from "../../model/codebook.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "../../model/label-sets.js";
 import { unmappedValues, pickDelimiter } from "../../model/recode.js";
 import { YEAR_SCHEMES, DEFAULT_YEAR_SCHEME, REF_YEAR, yearToBucket } from "../../model/year-bucket.js";
@@ -55,11 +55,13 @@ function reviewReasons(c) {
   const out = [], d = c.detected || {}, nUnm = ["likert", "nps"].includes(c.role) ? unmappedValues(c, rawColumn(state.dataset, c)).reduce((s, u) => s + u.n, 0) : 0;
   if (!c.checked) {
     if ((d.confidence ?? 1) < .7 && !c.labelAmbiguous) out.push(`‘${ROLES[d.role] || d.role}’(으)로 읽었지만 확실하지 않습니다 — ${d.reason}`);
-    if (c.labelAmbiguous) out.push("‘보통’ 답이 없어 4점 척도인지 5점 척도인지 알 수 없습니다. 설문지의 보기가 4개면 척도 범위의 큰 쪽을 4로 바꾸세요");
+    if (c.labelAmbiguous && isThree(c)) out.push("보기가 세 가지만 나와 3점 척도로 계산했습니다. 설문지에 ‘매우 만족’처럼 더 센 보기가 있으면 척도 범위의 큰 쪽을 5로 바꾸세요");
+    else if (c.labelAmbiguous) out.push("‘보통’ 답이 없어 4점 척도인지 5점 척도인지 알 수 없습니다. 설문지의 보기가 4개면 척도 범위의 큰 쪽을 4로 바꾸세요");
     if (c.pii) out.push("개인정보로 보이는 열입니다");
     if (c.role === "likert" && d.direction === "negative") out.push(c.reverse ? "부정적으로 묻는 문항으로 보여, 점수가 높을수록 좋은 뜻이 되게 뒤집었습니다" : "부정적으로 묻는 문항으로 보이지만 뒤집지 않았습니다");
     if (c.role === "likert" && d.direction === "best-first") out.push(c.reverse ? "제목에 1점이 가장 좋은 답이라고 적혀 있어 점수를 뒤집었습니다" : "제목에 1점이 가장 좋은 답이라고 적혀 있지만 뒤집지 않았습니다");
     if (c.role === "likert" && d.direction === "conflict") out.push("부정적으로 묻는 말인데 다른 문항과 점수가 같이 오르내립니다. 이미 뒤집어 둔 점수인지 확인하세요");
+    if (c.role === "likert" && d.direction === "opposite" && !c.reverse) out.push("다른 문항의 점수가 높을수록 이 문항은 낮습니다. 부정적으로 묻는 문항이면 ‘점수 뒤집기’를 누르세요");
   }
   if (nUnm) out.push(`점수로 바뀌지 않은 답이 ${nUnm}건 있습니다. ‘보기 점수 설정’에서 점수를 정하세요`);
   if (pendingMissing(c).length) out.push(`무응답을 뜻하는 값으로 보이는 답이 있습니다: ${pendingMissing(c).join(", ")}`);
@@ -247,7 +249,7 @@ export function render() {
     const popBtn = popOn ? `<div><button class="btn sm ${popCount ? "" : "ghost"}" data-act="toggle-poppanel" data-key="${esc(c.key)}">모집단 비율${popCount ? ` <span class="badge info">${popCount}개</span>` : ""}</button></div>` : "";
     const reviewNotes = [
       conf < .7 && !c.labelAmbiguous ? "자동 판별 확인" : "",
-      c.labelAmbiguous ? "4·5점 척도 확인" : "",
+      c.labelAmbiguous ? (isThree(c) ? "3·5점 척도 확인" : "4·5점 척도 확인") : "",
       c.pii ? "개인정보 가능성" : "",
       nUnm ? `보기 점수 ${nUnm}건` : "",
     ].filter(Boolean);

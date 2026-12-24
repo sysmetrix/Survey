@@ -68,6 +68,11 @@ export function sameAnswers(values) {
   return Object.keys(out).length ? out : null;
 }
 
+/** 두 점수열의 상관(둘 다 답한 사람이 minN 명 이상일 때) */
+const relation = (a, b, minN) => (a.filter((v, i) => v !== null && b[i] !== null).length >= minN ? pearson(a, b)?.r ?? NaN : NaN);
+/** 다른 문항들의 점수를 0~1로 맞춰 응답자별로 평균 낸 값 */
+const restMean = (others, n) => Array.from({ length: n }, (_, i) => { const v = others.map(o => (o.s[i] === null ? null : (o.s[i] - o.min) / (o.max - o.min))).filter(x => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+
 /** 점수 방향: 제목에 1점이 가장 좋다고 적혔거나 부정적으로 묻는 문항은 뒤집어, 높은 점수가 좋은 뜻이 되게 한다 */
 function setDirections(columns, dataset) {
   const likert = columns.filter(c => c.role === "likert" && c.scale), dir = new Map(likert.map(c => [c, REVERSE_RE.test(c.header) ? null : directionOf(c)]));
@@ -78,15 +83,27 @@ function setDirections(columns, dataset) {
     // 다른 문항이 좋을수록 이 문항도 높으면 이미 뒤집어 둔 자료일 수 있어 그대로 두고 확인을 받는다
     const others = likert.filter(o => o !== c && o.sheet === c.sheet && dir.get(o) !== "negative" && !REVERSE_RE.test(o.header)).map(o => ({ s: scores(o), ...o.scale }));
     if (others.length < 2) continue;
-    const own = scores(c), rest = own.map((_, i) => { const v = others.map(o => (o.s[i] === null ? null : (o.s[i] - o.min) / (o.max - o.min))).filter(x => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
-    if (own.filter((v, i) => v !== null && rest[i] !== null).length >= 15 && pearson(own, rest)?.r >= 0.3) dir.set(c, "conflict");
+    const own = scores(c);
+    if (relation(own, restMean(others, own.length), 15) >= 0.3) dir.set(c, "conflict");
+  }
+  // 사전에 없는 말로 부정적으로 물었을 수 있다: 다른 문항이 좋을수록 이 문항만 뚜렷하게 낮으면 뒤집지는 않고 확인을 받는다
+  for (const sheet of new Set(likert.map(c => c.sheet))) {
+    const list = likert.filter(c => c.sheet === sheet && c.time !== "pre" && !REVERSE_RE.test(c.header)).map(c => { const s = scores(c), flip = dir.get(c) === "negative"; return { c, s: flip ? s.map(v => (v === null ? null : c.scale.min + c.scale.max - v)) : s, ...c.scale }; });
+    if (list.length < 4) continue;
+    for (const x of list) if (!dir.get(x.c)) {
+      const rest = list.filter(o => o !== x), n = x.s.length;
+      if (relation(x.s, restMean(rest, n), 20) <= -0.35 && rest.filter(o => relation(x.s, o.s, 20) < 0).length >= rest.length * 0.75) x.odd = true;
+    }
+    // 반대로 움직이는 문항이 여럿이면 어느 쪽이 부정 문항인지 점수만으로는 알 수 없다
+    const odd = list.filter(x => x.odd);
+    if (odd.length <= list.length / 3) odd.forEach(x => dir.set(x.c, "opposite"));
   }
   // 사전·사후 짝은 같은 방향이어야 한다
   for (const c of likert.filter(x => x.pairKey)) if (likert.some(o => o !== c && o.pairKey === c.pairKey && dir.get(o) === "conflict") && dir.get(c) === "negative") dir.set(c, "conflict");
   for (const [c, d] of dir) {
     if (!d) continue;
     c.detected.direction = d;
-    if (d === "conflict") continue;
+    if (d === "conflict" || d === "opposite") continue;
     // 뒤집은 뒤에도 "(1매우만족~5매우불만)"이 이름에 남으면 점수를 거꾸로 읽게 된다
     if (d === "best-first") c.label = c.label.replace(/\s*[(\[][^()[\]]*[)\]]\s*$/, m => (headerScale(m)?.bestFirst ? "" : m)) || c.label;
     c.reverse = true;
@@ -186,7 +203,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
     });
   });
   // "다음 장소가 얼마나 안전하다고 느끼십니까? - 화장실"처럼 앞부분이 같은 척도 문항이 셋 이상이면 뒷부분을 이름으로 쓴다(잘리면 이름이 모두 같아진다)
-  const split = c => (c.role === "likert" && !c.domain ? c.header.match(/^(.{8,}?)\s+[-–:]\s+(.{1,60})$/s) : null), stems = new Map();
+  const split = c => (c.role === "likert" && !c.domain ? c.header.match(/^(.{8,}?)\s+[-–:]\s+(.{1,60})$/s) || c.header.match(/^(.{5,}?[?？])\s*[.:]\s*(.{1,60})$/s) : null), stems = new Map();
   columns.forEach(c => { const m = split(c); if (m) stems.set(m[1], [...(stems.get(m[1]) || []), [c, m[2]]]); });
   for (const [stem, list] of stems) if (list.length >= 3) list.forEach(([c, row]) => { c.label = shortLabel(row); c.domain = shortLabel(stem); });
   // '사전 안내가 충분했다'처럼 시점 표시로 보기 어렵고 짝도 없는 문항은 보통 문항으로 되돌린다('사전_…'처럼 표시가 분명한 문항은 그대로)
@@ -274,6 +291,9 @@ export function scaleColumns(codebook) {
   return codebook.columns.filter(c => c.role === "likert" && !paired.has(c.key) && c.time !== "pre");
 }
 
+/** 5점 척도의 가운데 세 보기일 수도 있는 3점 척도인가 */
+export const isThree = c => c.scale?.max - c.scale?.min === 2;
+
 /** 코드북 검사 — 직원에게 보여줄 경고 */
 export function lintCodebook(codebook) {
   const warn = [];
@@ -299,7 +319,11 @@ export function lintCodebook(codebook) {
   if (coded.length) warn.push({ level: "warn", code: "codes-only", msg: `보기가 번호로만 적힌 문항 ${coded.length}개(${names(coded)}): 보고서에도 번호로 나옵니다. 원본 파일에서 번호를 보기 이름으로 바꾼 뒤 다시 불러오세요.` });
   const bare = cols.filter(c => c.role !== "ignore" && /^\s*\d+\s*$/.test(c.label));
   if (bare.length) warn.push({ level: "warn", code: "number-header", msg: `제목이 번호뿐인 문항 ${bare.length}개(${names(bare)}): 문항 이름을 질문 내용으로 고치세요.` });
-  const amb = cols.filter(c => c.role === "likert" && c.labelAmbiguous);
+  const opp = dir("opposite", false).filter(c => !c.checked);
+  if (opp.length) warn.push({ level: "warn", code: "direction-opposite", msg: `문항 ${opp.length}개(${names(opp)})는 다른 문항의 점수가 높을수록 낮습니다. 부정적으로 묻는 문항이면 '점수 방향 반대로'를 켜세요. 지금은 파일의 점수를 그대로 썼습니다.` });
+  const three = cols.filter(c => c.role === "likert" && c.labelAmbiguous && isThree(c));
+  if (three.length) warn.push({ level: "warn", code: "three-point", msg: `보기가 세 가지만 나온 문항 ${three.length}개(${names(three)})는 3점 척도로 계산했습니다. 설문지에 '매우 만족'처럼 더 센 보기가 있으면 척도 범위의 큰 쪽을 5로 바꾸세요.` });
+  const amb = cols.filter(c => c.role === "likert" && c.labelAmbiguous && !isThree(c));
   if (amb.length) warn.push({ level: "warn", msg: `'보통' 응답이 없어 4점/5점 척도가 불분명한 문항 ${amb.length}개(${amb.slice(0, 3).map(c => c.label).join(", ")}${amb.length > 3 ? " 등" : ""}): 설문지의 보기 수를 확인하고 필요하면 척도 범위와 '보기 점수'를 고치세요.` });
   // 직원이 범위를 고친 문항(자동 추정값과 다름)은 확인된 것으로 보고 빼 준다
   const guessed = cols.filter(c => c.role === "likert" && c.auto?.scaleGuessed && c.scale && c.scale.min === c.auto.scale?.min && c.scale.max === c.auto.scale?.max);

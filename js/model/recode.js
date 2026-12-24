@@ -19,7 +19,7 @@ export function unitNumber(v, header = "") {
 /** 응답 한 칸 → 점수(보기 점수 → 숫자 → 단위가 붙은 숫자 → 번호 붙은 보기) */
 function scoreOf(col, map, v, s) {
   let x = Object.prototype.hasOwnProperty.call(map, s) ? map[s] : toNum(v);
-  if (col.role === "numeric" && typeof v !== "number" && !Object.prototype.hasOwnProperty.call(map, s)) { const u = unitNumber(s, col.header); if (u !== null) x = u; }
+  if ((col.role === "numeric" || col.scale?.max > 10) && typeof v !== "number" && !Object.prototype.hasOwnProperty.call(map, s)) { const u = unitNumber(s, col.header); if (u !== null) x = u; }
   return x === null || Number.isNaN(x) ? leadingNumber(s) : x;
 }
 

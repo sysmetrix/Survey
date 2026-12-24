@@ -124,7 +124,7 @@ test("응답이 없던 수준은 같은 라벨 세트에서 채우고, 보기가
   const ts = mixed.blocks.filter(b => b.type === "table" && b.caption.startsWith("문항별 응답 분포("));
   assert.equal(ts.length, 2);
   ts.forEach(t => { const m = cells(t); assert.equal(m.length, 2); assert.equal(m[0][2], m[1][0] === "시설 만족도" ? s[0] : a[0]); });
-  assert.deepEqual(levelLabels({ labelMap: { 별로: 1, 최고: 3 } }, 1, 3), ["별로", "2점", "최고"], "사전에 없는 보기는 추측하지 않음");
+  assert.deepEqual(levelLabels({ labelMap: { 흐림: 1, 맑음: 3 } }, 1, 3), ["흐림", "2점", "맑음"], "사전에 없는 보기는 추측하지 않음");
 });
 
 test("표시용 라벨은 라벨 사전의 같은 수준과 일치함", () => {

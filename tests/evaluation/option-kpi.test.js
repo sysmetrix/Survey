@@ -81,3 +81,12 @@ test("화면에서 추천 지표를 더하고 보기를 바꾸면 보고서에 �
   business.actions.kpi({ dataset: { i: "0", field: "metric" }, value: "top2" }); assert.equal(state.kpis[0].options, undefined); assert.equal(state.kpis[0].targetRef, "");
   assert.equal(targetText({ metric: "top2", targetRef: "전체" }, state.codebook), "전체");
 });
+
+test("보기가 여덟 가지가 넘어도 묶은 지표의 지난 실적이 나온다", () => {
+  const O = "가나다라마바사아자차".split("").map(x => `${x} 활동`), many = k => Array.from({ length: 120 }, (_, i) => [i % 2 ? "남" : "여", O[(i * k) % 10], [O[i % 10], O[(i + k) % 10]].join(", "), 3 + i % 3]);
+  const h = ["성별", "가장 좋았던 활동", "참여한 활동(모두 선택)", "만족한다"], { cb, A } = run(data(many(3), h)), old = many(7).map(r => r), past = pastSummary(data(old, h), cb);
+  const val = k => withPastActuals([k], [past], A, cb)[0].pastActuals[0], rate = f => old.filter(f).length / old.length * 100;
+  const three = O.slice(0, 3); assert.ok(Math.abs(val(kpi(three)) - rate(r => three.includes(r[1]))) < 1e-9, "하나만 고르는 문항은 보기별 비율의 합");
+  const two = O.slice(0, 2); assert.ok(Math.abs(val(kpi(two, "@item:s0c2")) - rate(r => two.some(o => r[2].split(", ").includes(o)))) < 1e-9, "복수응답은 두 개를 함께 고른 사람을 한 번만");
+  assert.ok(Number.isNaN(val(kpi(three, "@item:s0c2"))), "복수응답 세 개 묶음은 더해서 구할 수 없어 비워 둠");
+});
