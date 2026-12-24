@@ -120,6 +120,7 @@ export function hbar(data, { width = 720, max = null, min = 0, refValue = null, 
   const plotX = lw + 12, plotW = width - plotX - 76;
   const sx = v => plotX + (Math.max(min, Math.min(mx, v)) - min) / (mx - min) * plotW;
   const plotH = Lay.total;
+  let labels = ""; // 기준선 위에 겹쳐도 읽히도록 값 글자는 선보다 나중에, 바탕색 테두리를 둘러 그림
   let b = title ? text(0, 14, title, { fs: 14, weight: 700, fill: T.ink }) : "";
   ticks.forEach(v => { const gx = sx(v); b += line(gx, top, gx, top + plotH, T.grid) + text(gx, top + plotH + 14, tickLabel(v), { fs: 11, anchor: "middle", fill: T.muted }); });
   data.forEach((d, i) => {
@@ -127,8 +128,8 @@ export function hbar(data, { width = 720, max = null, min = 0, refValue = null, 
     const w = sx(d.value) - plotX;
     const val = `${Number.isFinite(d.value) ? valueFmt(d.value) : "-"}${unit}`;
     const inner = multiline(lw, cy, Lay.lines[i], { fs, anchor: "end", fill: T.ink }) +
-      hBarPath(plotX, cy - barH / 2, w, barH, d.color || barColor || T.accent) +
-      text(plotX + w + 6, cy, `${val}${d.sub ? ` ${d.sub}` : ""}`, { fs: 12, weight: 600, fill: T.ink });
+      hBarPath(plotX, cy - barH / 2, w, barH, d.color || barColor || T.accent);
+    labels += text(plotX + w + 6, cy, `${val}${d.sub ? ` ${d.sub}` : ""}`, { fs: 12, weight: 600, fill: T.ink });
     b += tip(d.label, val, inner, hitRect(0, top + Lay.ys[i], width, Lay.hs[i]));
   });
   b += line(plotX, top, plotX, top + plotH, T.axis);
@@ -136,6 +137,7 @@ export function hbar(data, { width = 720, max = null, min = 0, refValue = null, 
     const rx = sx(refValue);
     b += line(rx, top - 6, rx, top + plotH, T.ink, 1.5, "5,4") + text(rx, top - 12, `${refLabel} ${valueFmt(refValue)}`, { fs: 11, anchor: "middle", weight: 600, fill: T.ink });
   }
+  b += `<g pointer-events="none" stroke="${T.surface}" stroke-width="4" stroke-linejoin="round" paint-order="stroke">${labels}</g>`;
   return wrapSvg(T, width, top + plotH + bottom, b, title);
 }
 

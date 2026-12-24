@@ -69,7 +69,7 @@ function textTab(r) {
       ${Object.entries(TYPE_LABEL).map(([k, v]) => `<button class="seg-btn${textFilter.type === k ? " on" : ""}" data-act="tx-type-set" data-type="${k}">${v}<span class="n">${tx.types[k]}</span></button>`).join("")}
     </div>
     <p class="small muted">${list.length}건 · 전화·이메일·직함과 함께 적힌 이름은 자동 가림(빠질 수 있으니 직접 확인) · 분류는 규칙 기반이므로 원문과 함께 검토하세요.</p>
-    <ul class="responses">${list.slice(0, 500).map(x => `<li><span class="badge ${x.type === "positive" ? "ok" : x.type === "negative" || x.type === "suggestion" ? "bad" : "muted"}">${TYPE_LABEL[x.type]}</span> ${esc(x.text)}</li>`).join("")}</ul>`;
+    <ul class="responses" tabindex="0" aria-label="주관식 응답 목록">${list.slice(0, 500).map(x => `<li><span class="badge ${x.type === "positive" ? "ok" : x.type === "negative" || x.type === "suggestion" ? "bad" : "muted"}">${TYPE_LABEL[x.type]}</span> ${esc(x.text)}</li>`).join("")}</ul>`;
 }
 
 function repHtml(sv, cb) {
@@ -77,7 +77,7 @@ function repHtml(sv, cb) {
   const rep = representativenessCheck(sv, cb.columns);
   if (!rep.length) return "";
   const preview = isAdminPreview("respondentRepresentativeness") ? ' <span class="badge muted">관리자 미리보기</span>' : "";
-  return `<h3>응답자 대표성(모집단 비율 대비)${preview}</h3>${rep.map(g => `
+  return `<h2 class="as-h3">응답자 대표성(모집단 비율 대비)${preview}</h2>${rep.map(g => `
     <p class="small muted">${esc(g.label)} · 응답 ${g.n}명${g.maxDiff > REP_DIFF_CAUTION ? ` · <span class="warn-text">최대 ${f1(g.maxDiff)}%p 차이 — 표본이 모집단과 차이가 있어 해석 시 참고 필요</span>` : ""}</p>
     <table class="tbl mini"><tr><th>구분</th><th class="c">응답자 비율</th><th class="c">모집단 비율</th><th class="c">차이(%p)</th></tr>
       ${g.rows.filter(row => row.popPct !== null).map(row => `<tr><td>${esc(row.category)}</td><td class="c">${f1(row.observedPct)}</td><td class="c">${f1(row.popPct)}</td><td class="c ${Math.abs(row.diffPts) > REP_DIFF_CAUTION ? "warn-text" : ""}">${signed(row.diffPts, 1)}</td></tr>`).join("")}
@@ -94,12 +94,12 @@ function qualityTab(r) {
     return `<tr><td>${esc(c.label)}</td><td>${esc(c.role)}</td><td class="c">${miss}</td><td class="c ${Number(pct) > 20 ? "bad-text" : ""}">${pct}</td><td class="c ${inv > 0 ? "warn-text" : ""}">${inv}</td></tr>`;
   }).join("");
   const corr = A.correlation;
-  const corrHtml = corr ? `<h3>문항 간 상관(Pearson r)</h3><div class="tblwrap"><table class="tbl corr"><tr><th></th>${corr.labels.map(l => `<th title="${esc(l)}">${esc(l.slice(0, 8))}</th>`).join("")}</tr>${corr.matrix.map((row, i) => `<tr><th class="l" title="${esc(corr.labels[i])}">${esc(corr.labels[i].slice(0, 14))}</th>${row.map((cell, j) => { const v = cell?.r; const a = Math.min(1, Math.abs(v || 0)); return `<td class="c" style="background:${i === j ? "var(--surface-3)" : v >= 0 ? `rgba(42,120,214,${a * 0.7})` : `rgba(199,72,69,${a * 0.7})`};color:inherit">${f2(v)}${cell?.p < 0.05 && i !== j ? "*" : ""}</td>`; }).join("")}</tr>`).join("")}</table></div>` : "";
+  const corrHtml = corr ? `<h2 class="as-h3">문항 간 상관(Pearson r)</h2><div class="tblwrap"><table class="tbl corr"><tr><td></td>${corr.labels.map(l => `<th title="${esc(l)}">${esc(l.slice(0, 8))}</th>`).join("")}</tr>${corr.matrix.map((row, i) => `<tr><th class="l" title="${esc(corr.labels[i])}">${esc(corr.labels[i].slice(0, 14))}</th>${row.map((cell, j) => { const v = cell?.r; const a = Math.min(1, Math.abs(v || 0)); return `<td class="c" style="background:${i === j ? "var(--surface-3)" : v >= 0 ? `rgba(42,120,214,${a * 0.7})` : `rgba(199,72,69,${a * 0.7})`};color:inherit">${f2(v)}${cell?.p < 0.05 && i !== j ? "*" : ""}</td>`; }).join("")}</tr>`).join("")}</table></div>` : "";
   const reg = A.regression;
-  const regHtml = reg ? `<h3>전반 만족도 영향 요인(다중회귀)</h3><p class="small muted">종속변수: ${esc(reg.dependent)} · R²=${f2(reg.r2)} · 수정 R²=${f2(reg.adjR2)} · n=${reg.n}</p>
+  const regHtml = reg ? `<h2 class="as-h3">전반 만족도 영향 요인(다중회귀)</h2><p class="small muted">종속변수: ${esc(reg.dependent)} · R²=${f2(reg.r2)} · 수정 R²=${f2(reg.adjR2)} · n=${reg.n}</p>
     <table class="tbl"><tr><th>문항</th><th>B</th><th>β</th><th>t</th><th>p</th><th>VIF</th></tr>${reg.coef.slice(1).map(c => `<tr><td>${esc(c.name)}</td><td class="c">${f2(c.b)}</td><td class="c"><b>${f2(c.beta)}</b></td><td class="c">${f2(c.t)}</td><td class="c">${pText(c.p)}</td><td class="c ${c.vif > 5 ? "warn-text" : ""}">${f2(c.vif)}</td></tr>`).join("")}</table>` : "";
   return `<div class="grid2">
-    <div><h3>열별 무응답·오류값</h3><div class="tblwrap"><table class="tbl"><tr><th>문항</th><th>역할</th><th>무응답</th><th>무응답%</th><th>범위 밖</th></tr>${rows}</table></div>
+    <div><h2 class="as-h3">열별 무응답·오류값</h2><div class="tblwrap"><table class="tbl"><tr><th>문항</th><th>역할</th><th>무응답</th><th>무응답%</th><th>범위 밖</th></tr>${rows}</table></div>
       <p class="small">불성실 응답 의심(모든 척도 동일값): <b>${r.straight}명</b> ${state.excludeStraight ? "(분석에서 제외됨)" : `<button class="btn sm" data-act="exclude">분석에서 제외</button>`}</p>
       ${repHtml(sv, cb)}</div>
     <div>${corrHtml}${regHtml}</div></div>`;

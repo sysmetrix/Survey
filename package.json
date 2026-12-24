@@ -1,6 +1,6 @@
 {
   "name": "survey-analysis-v5",
-  "version": "5.52.0",
+  "version": "5.53.0",
   "private": true,
   "description": "설문 분석·사업 결과평가 보고서(HWPX) 도구",
   "type": "module",
@@ -19,9 +19,11 @@
     "build:sw": "node tools/build-sw.mjs",
     "icons": "node tools/make-icons.mjs",
     "og": "node tools/make-og-image.mjs",
-    "e2e": "node tools/browser-e2e.mjs"
+    "e2e": "node tools/browser-e2e.mjs",
+    "e2e:a11y": "node tools/browser-e2e.mjs --a11y"
   },
   "devDependencies": {
-    "@xmldom/xmldom": "^0.8.10"
+    "@xmldom/xmldom": "^0.8.10",
+    "axe-core": "^4.14.1"
   }
 }

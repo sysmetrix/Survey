@@ -35,7 +35,7 @@ function storageCard() {
   return `<section class="card">
     <div class="hist-status">
       <div><span class="small muted">저장 위치</span><b>이 브라우저 (서버 전송 없음)</b></div>
-      <div><span class="small muted">사용 중</span><b>${st ? `${fmtBytes(st.usage)} / ${fmtBytes(st.quota)}` : "-"}</b>${st ? `<div class="meter" role="meter" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct.toFixed(1)}%"></i></div>` : ""}</div>
+      <div><span class="small muted">사용 중</span><b>${st ? `${fmtBytes(st.usage)} / ${fmtBytes(st.quota)}` : "-"}</b>${st ? `<div class="meter" role="meter" aria-label="저장 공간 사용률" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct.toFixed(1)}%"></i></div>` : ""}</div>
       <div><span class="small muted">보관 상태</span><b>${cache.persisted ? `<span class="badge ok">영구 보관</span>` : `<span class="badge warn">공간 부족 시 삭제될 수 있음</span>`}</b>${cache.persisted ? "" : `<button class="btn sm ghost" data-act="hist-persist">영구 보관 요청</button>`}</div>
       <div><span class="small muted">자동 저장</span><label class="check"><input type="checkbox" ${prefs.autosave ? "checked" : ""} data-change="hist-autosave"> 변경 후 2~3초 뒤 자동 저장</label></div>
       <div><span class="small muted">자동 저장 보관</span><div class="row gap"><select class="in" data-change="hist-max" aria-label="자동 저장 최대 개수">${[10, 30, 100].map(v => option(v, `최근 ${v}개`, prefs.maxAuto === v)).join("")}</select><select class="in" data-change="hist-age" aria-label="자동 저장 보관 기간">${[30, 90, 365].map(v => option(v, `${v}일`, prefs.maxAgeDays === v)).join("")}</select></div></div>

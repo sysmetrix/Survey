@@ -350,9 +350,9 @@ export function createHwpxDoc({ parts, title = "", creator = "", margins = {}, b
 
     /**
      * 그림 (PNG) — 한 덩어리로 옮겨지도록 글자처럼 취급, 가운데 정렬
-     * @param {{png: Uint8Array, wPx: number, hPx: number, widthMm?: number}} o
+     * @param {{png: Uint8Array, wPx: number, hPx: number, widthMm?: number, alt?: string}} o  alt: 개체 설명문(화면 낭독기용)
      */
-    figure({ png, wPx, hPx, widthMm = 150 }) {
+    figure({ png, wPx, hPx, widthMm = 150, alt = "" }) {
       const n = images.length + 1;
       const itemId = `image${n}`;
       images.push({ id: itemId, path: `BinData/${itemId}.png`, data: png });
@@ -370,7 +370,7 @@ export function createHwpxDoc({ parts, title = "", creator = "", margins = {}, b
         `<hp:imgDim dimwidth="${dimW}" dimheight="${dimH}"/><hp:effects/>` +
         `<hp:sz width="${w}" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
-        `<hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>`;
+        `<hp:outMargin left="0" right="0" top="0" bottom="0"/>${alt ? `<hp:shapeComment>${escText(alt)}</hp:shapeComment>` : ""}</hp:pic>`;
       paras.push(pOpen(pp({ align: "CENTER", line: 100, before: 200, after: 60, keepNext: true })) + `<hp:run charPrIDRef="${cp({ font: "batang", size: B })}">${pic}<hp:t/></hp:run></hp:p>`);
       return api;
     },

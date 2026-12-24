@@ -3,6 +3,7 @@
 //       box{lines:[{text,key}]} | table{caption,unit,columns,rows,headerRows,notes,compact}
 //       figure{caption,chart:{kind,data,opts},widthMm,notes} | pageBreak
 import * as C from "../charts/svg.js";
+import { chartAlt } from "../charts/alt-text.js";
 import { stripInlineMarks as stripBold } from "./inline-marks.js";
 
 const ROMAN = ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "Ⅹ", "Ⅺ", "Ⅻ"];
@@ -50,6 +51,14 @@ export function finalizeBlocks(blocks, { overrides = {}, hidden = new Set(), hid
 
 /** 차트 사양 → SVG */
 export function chartSvg(chart) {
+  const out = drawChart(chart);
+  const label = ` role="img" aria-label="${escAttr(chartAlt(chart))}"`;
+  return { ...out, svg: out.svg.replace(/ role="img"(?: aria-label="[^"]*")?/, () => label) };
+}
+
+const escAttr = s => String(s).replace(/[\u0000-\u001f]/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+function drawChart(chart) {
   const fn = C[chart.kind];
   if (!fn) throw new Error(`알 수 없는 차트: ${chart.kind}`);
   if (chart.kind === "groupedHbar") return fn(chart.categories, chart.series, chart.opts || {});

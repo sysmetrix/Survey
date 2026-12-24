@@ -4,6 +4,7 @@
 import { escText, escAttr } from "./xml.js";
 import { pctToEmuX, pctToEmuY, cqwToHundredthPt, degToRot60000, SLIDE_W_EMU, SLIDE_H_EMU } from "./emu.js";
 import { parseInline } from "../inline-marks.js";
+import { chartAlt } from "../../charts/alt-text.js";
 import { cleanFontName } from "../hwpx/fonts.js";
 
 const ALIGN = { left: "l", center: "ctr", right: "r" };
@@ -236,7 +237,7 @@ function picXml(el, rId, dims) {
   const blip = opacity < 1 ? `<a:blip r:embed="${rId}"><a:alphaModFix amt="${Math.round(opacity * 100000)}"/></a:blip>` : `<a:blip r:embed="${rId}"/>`;
   const radius = isImage ? Math.max(0, numOr(el.radius, 0)) : 0;
   const geom = geomXml(radius > 0 ? "roundRect" : "rect", radius, box.cx, box.cy);
-  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill>${blip}${srcRect}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrmXml(el, box)}${geom}</p:spPr></p:pic>`;
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"${el.kind === "chart" && el.chart ? ` descr="${escAttr(chartAlt(el.chart))}"` : ""}/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill>${blip}${srcRect}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrmXml(el, box)}${geom}</p:spPr></p:pic>`;
 }
 
 /** 슬라이드 배경색(<p:bg>) — 색을 읽을 수 없으면 생략(기본 배경) */

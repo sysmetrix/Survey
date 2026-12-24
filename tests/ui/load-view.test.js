@@ -31,8 +31,8 @@ test("불러오기: 모든 동작 훅이 남아 있다 (내역 없음)", () => {
   assert.doesNotMatch(html, /\son(click|change|input|submit|load|error|mouse\w+|key\w+)\s*=|javascript:/i, "인라인 핸들러 금지(CSP)");
   // 화면 가이드 버튼은 메인 화면에 없음(로컬 설정으로 옮김) · 끌어놓기 영역
   assert.doesNotMatch(html, /data-act="tutorial"/);
-  assert.match(html, /<label class="drop ld-drop" data-drop="data" role="button" tabindex="0" aria-label="설문 파일 선택">/);
-  assert.match(html, /<input type="file" id="fileInput" accept="\.xlsx,\.xls,\.csv,\.tsv" data-change="pick-file" hidden>/);
+  assert.match(html, /<label class="drop ld-drop" data-drop="data">\s*<input type="file" id="fileInput"[^>]*class="sr-only" aria-label="설문 데이터 파일 선택">/);
+  assert.match(html, /<input type="file" id="fileInput" accept="\.xlsx,\.xls,\.csv,\.tsv" data-change="pick-file" class="sr-only"/);
   // 프로젝트 파일 입력은 hidden 대신 sr-only — 키보드(Tab)로 닿고 label.btn:focus-within 으로 초점 표시
   assert.match(html, /프로젝트 파일 열기<input type="file" class="sr-only" accept="\.json" data-change="pick-project"><\/label>/);
   // 샘플 6개 + 템플릿 2개
