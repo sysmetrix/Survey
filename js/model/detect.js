@@ -162,7 +162,7 @@ export function tidyLabel(label, role) {
     // 괄호 없이 뒤에 붙은 척도: "답답했던 정도 1(전혀)~10(아주 많이)", "잡무만 시켰다 1~5 (5 매우 그렇다)"
     s = s.replace(/\s+\d{1,2}\s*(?:\([^()]*\))?\s*[~∼–-]\s*\d{1,3}\s*점?\s*(?:\([^()]*\))?\s*$/, "");
   } else if (["single", "multi", "demographic"].includes(role)) {
-    const t = s.replace(NOTE_RE, "").match(PICK_RE)?.[1]?.trim();
+    const t = s.replace(NOTE_RE, "").match(PICK_RE)?.[1]?.trim().replace(/(?:을|를)?\s*(?:순서|차례)대로$/, "").trim();
     // "해당되는 것을 모두 선택하세요"만 남거나 앞 문장이 따로 있으면 그대로 둔다
     if (t && t.length >= 3 && !/[.?？]\s|것$|항목$|보기$/.test(t)) s = t;
   }

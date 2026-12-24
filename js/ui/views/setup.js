@@ -280,7 +280,10 @@ export function render() {
   const merged = cb.columns.filter(c => ["demographic", "single"].includes(c.role) && c.valueLabels && Object.keys(c.valueLabels).length);
   const mergedNote = merged.length ? `<li>${levelBadge("info")} 표기만 다른 같은 답을 합쳐 셌습니다: ${merged.slice(0, 4).map(c => `${esc(c.label)}(${Object.entries(c.valueLabels).slice(0, 3).map(([a, b]) => `${esc(a)}→${esc(b)}`).join(", ")}${Object.keys(c.valueLabels).length > 3 ? " 등" : ""})`).join(", ")}${merged.length > 4 ? " 등" : ""}. <button class="btn sm" data-act="answers-split">따로 세기</button></li>` : "";
   const folds = cb.responseSheets.flatMap(i => state.dataset.sheets[i]?.folded || []);
-  const foldNote = folds.length ? `<li>${levelBadge("info")} 보기마다 열이 나뉜 복수응답 ${folds.length}개를 한 문항으로 모았습니다: ${folds.slice(0, 4).map(x => `${esc(x.header)}(열 ${x.n}개)`).join(", ")}${folds.length > 4 ? " 등" : ""}. 보기를 하나도 고르지 않은 응답자는 무응답으로 봅니다.</li>` : "";
+  const picked = folds.filter(x => !x.rank), rankFolds = folds.filter(x => x.rank);
+  const rankNames = r.analysis?.ranks || [], doubled = rankFolds.reduce((s, x) => s + (x.doubled || 0), 0);
+  const rankNote = rankNames.length || rankFolds.length ? `<li>${levelBadge("info")} 순위로 답한 문항 ${rankNames.length || rankFolds.length}개를 순위별로 한 표에 모아 싣습니다: ${(rankNames.length ? rankNames.map(m => `${esc(m.label)}(${m.depth}순위까지)`) : rankFolds.map(x => esc(x.header))).slice(0, 4).join(", ")}${(rankNames.length || rankFolds.length) > 4 ? " 등" : ""}. 만족도 점수에는 넣지 않습니다.${doubled ? ` 같은 순위를 두 번 적은 응답 ${doubled}건은 겹친 순위만 비웠습니다.` : ""}</li>` : "";
+  const foldNote = picked.length ? `<li>${levelBadge("info")} 보기마다 열이 나뉜 복수응답 ${picked.length}개를 한 문항으로 모았습니다: ${picked.slice(0, 4).map(x => `${esc(x.header)}(열 ${x.n}개)`).join(", ")}${picked.length > 4 ? " 등" : ""}. 보기를 하나도 고르지 않은 응답자는 무응답으로 봅니다.</li>` : "";
   const reviewCache = new Map(); // 한 번 그릴 때 문항마다 열 전체를 여러 번 훑지 않도록
   const needsReview = c => { if (!reviewCache.has(c.key)) reviewCache.set(c.key, checkReview(c)); return reviewCache.get(c.key); };
   const checkReview = c => reviewReasons(c).length > 0;
@@ -403,7 +406,7 @@ export function render() {
       <div><span>분석 응답자</span><b>${sv.n}명</b></div>
     </div>
     <section class="setup-design" aria-labelledby="design-title"><div class="setup-design-head"><span class="eyebrow">조사 방식</span><h2 id="design-title">응답을 어떻게 받았나요?</h2><p>선택에 따라 사전·사후 변화 분석과 응답자 연결 방법이 달라집니다. 확실하지 않으면 ‘단일 시점 조사’로 시작하세요.</p></div><div class="design-choice-list" role="radiogroup" aria-label="조사 방식">${designChoices}</div></section>
-    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || scaleWarn || foldNote || mergedNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${scaleWarn}${choiceWarn}${foldNote}${mergedNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
+    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || scaleWarn || foldNote || rankNote || mergedNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${scaleWarn}${choiceWarn}${foldNote}${rankNote}${mergedNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
   </section>
 
   ${sheetCandidates.length > 1 ? `<section class="card">

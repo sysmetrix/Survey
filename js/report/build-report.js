@@ -11,6 +11,7 @@ import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
 import { kpiDigits, METRICS, shownRate, kpiRateText, targetText } from "../evaluation/kpi.js";
+import { rankText, rankChart } from "../narrative/ranks.js";
 import { choiceItems, inScaleOrder, score100, currentNps, npsTimeTag, npsHeadline, bandNote } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
 import { koDate, round } from "../core/util.js";
@@ -217,9 +218,10 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   const scaleCols = A.items.map(it => colOf(it.key)).filter(Boolean);
   const band = bandNote(A.items);
   const scaleRanges = [...new Set([...scaleCols.map(c => c.scale), ...(scaleCols.length ? [] : (P?.items || []).map(i => i.scale))].filter(Boolean).map(s => `${s.min}~${s.max}점`))];
+  const rankedCols = (A.ranks || []).flatMap(m => m.keys).length;
   const parts = [
     A.items.length && `척도 문항 ${A.items.length}개`, A.numerics?.length && `연속형 수치 문항 ${A.numerics.length}개`, P && `사전·사후 척도 문항 ${P.items.length}쌍`, P?.numericItems?.length && `사전·사후 연속형 수치 ${P.numericItems.length}쌍`,
-    A.nps.length && `추천의향 ${A.nps.length}개`, A.single?.length && `선택형 ${A.single.length}개`, A.multi.length && `복수응답 ${A.multi.length}개`, A.text.length && `주관식 ${A.text.length}개`,
+    A.nps.length && `추천의향 ${A.nps.length}개`, rankedCols < (A.single?.length || 0) && `선택형 ${A.single.length - rankedCols}개`, A.ranks?.length && `순위형 ${A.ranks.length}개`, A.multi.length && `복수응답 ${A.multi.length}개`, A.text.length && `주관식 ${A.text.length}개`,
   ].filter(Boolean);
   const ov = [
     B("s.design", 1, `조사 설계: ${DESIGN_LABELS[A.meta.design]}`, true),
@@ -479,11 +481,21 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
 
   // ───── 선택형·복수응답 문항 (척도 문항이 없는 설문에서도 실린다) ─────
   const choices = choiceItems(A, CB);
+  const rankBlocks = m => {
+    const t = rankText(m), cols = Math.min(m.depth, 5), pct = n => (m.answered ? n / m.answered * 100 : 0), cell = n => `${n}(${f1(pct(n))})`;
+    bullets([t.first && B(`rank.${m.key}.first`, 1, t.first), t.sum && B(`rank.${m.key}.sum`, 1, t.sum)]);
+    push({ type: "table", caption: `${m.label}${/순위/.test(m.label) ? "" : "(순위)"}`, unit: "(단위: 명, %)", columns: [{ weight: 2.4, align: "LEFT" }, ...Array.from({ length: cols + 1 }, () => ({ weight: 1 }))],
+      rows: [["항목", ...Array.from({ length: cols }, (_, k) => `${k + 1}순위`), m.all ? "평균 순위" : `1~${m.depth}순위\n합계`].map(cellH), ...m.options.map(o => [{ text: o.option, align: "LEFT" }, ...o.at.slice(0, cols).map(cell), m.all ? f2(o.avg) : cell(o.n)])],
+      notes: [`주: 비율의 분모는 이 문항에 답한 ${m.answered}명${m.all ? ". 평균 순위는 그 항목에 순위를 매긴 사람의 평균이며 작을수록 앞선 순위임" : `. 합계는 몇 순위로든 그 항목을 고른 사람의 비율이라 더하면 100%를 넘을 수 있음`}`,
+        m.depth > cols && `주: 표에는 ${cols}순위까지만 실음`, m.merged && `주: 직접 쓴 답과 한두 명만 고른 항목 ${m.merged}가지는 개인이 드러나지 않도록 ‘기타’로 묶음`].filter(Boolean) });
+    if (t.named.length >= 3) push({ type: "figure", caption: `${m.label} ${m.all ? "1순위" : "순위별"} 응답 비율`, chart: rankChart(m) });
+  };
   if (choices.length) {
     push(H(1, "선택 문항 분석"));
     choices.forEach(m => {
       const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top?.n);
       push(H(2, m.label));
+      if (m.depth) { rankBlocks(m); return; }
       if (top) bullets([B(`${m.one ? "single" : "multi"}.${m.key}`, 1, tied.length > 1 && tied.length === m.options.length ? `${tied.length}개 항목이 ${f1(top.pct)}%(${top.n}명)로 같음` : `${m.options.some(o => o.other && o.n > top.n) ? "기타를 제외하면 " : ""}${josa(topNames(named, o => String(o.n), o => q(o.option), "항목"), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%(${top.n}명)로 가장 많${m.one ? "음" : "이 선택됨"}`)]);
       push({ type: "table", caption: `${m.label}${m.one ? "" : "(복수응답)"}`, unit: "(단위: 명, %)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }], rows: [[cellH("항목"), cellH("응답 수"), cellH("비율")], ...inScaleOrder(m).map(o => [{ text: o.option, align: "LEFT" }, String(o.n), f1(o.pct)])],
         notes: [`주: 비율의 분모는 해당 문항 응답자 ${m.answered}명${m.one ? "" : "(복수응답으로 합계가 100%를 넘을 수 있음)"}`, m.merged && `주: 직접 쓴 답과 한두 명만 고른 항목 ${m.merged}가지는 개인이 드러나지 않도록 ‘기타’로 묶음`].filter(Boolean) });
