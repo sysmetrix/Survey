@@ -8,6 +8,7 @@ import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText, kpiDiffText, kpiPastText } from "../report/build-report.js";
 import { displayCross, MERGED_LABEL } from "../narrative/small-groups.js";
+import { rankText, rankChart } from "../narrative/ranks.js";
 import { choiceItems, inScaleOrder, score100, currentNps, npsHeadline } from "../analysis/items.js";
 import { koDate } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
@@ -198,6 +199,16 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
 
   // 7-1. 선택형·복수응답 문항 (설문 순서대로 최대 4장)
   choiceItems(A, CB).filter(m => m.options.filter(o => !o.other).length >= 2).slice(0, 4).forEach(m => {
+    if (m.depth) {
+      const say = rankText(m, { polite: true, name: s => short(s, 18) }), all = m.all, plain = rankText(m);
+      add({ id: `choice-${m.key}`,
+        type: "chart", section: "선택 문항", title: say.sum || say.first, subtitle: all ? `${m.label} · 그래프는 1순위로 고른 비율` : m.label,
+        chart: rankChart(m, { max: 10, width: 900, labelWidth: 280 }),
+        notes: [plain.first, ...m.options.map(o => `${o.option}: ${o.at.slice(0, 5).map((n, k) => `${k + 1}순위 ${n}명`).join(", ")}, ${all ? `평균 순위 ${f2(o.avg)}` : `합계 ${o.n}명(${f1(o.pct)}%)`}`)].filter(Boolean),
+        source: `응답자 ${m.answered}명 · ${all ? "평균 순위는 작을수록 앞선 순위" : "합계는 몇 순위로든 고른 사람의 비율"}`,
+      });
+      return;
+    }
     const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top.n), etc = m.options.some(o => o.other && o.n > top.n);
     add({ id: `choice-${m.key}`,
       type: "chart", section: "선택 문항",

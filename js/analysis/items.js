@@ -1,5 +1,6 @@
 // 문항·영역·신뢰도·NPS·복수응답·응답자 특성 분석
 import { inOrder } from "../model/ordinal.js";
+import { findRanks } from "../model/ranks.js";
 import { describe, frequency, mean, sum } from "../stats/descriptive.js";
 import { cronbachAlpha } from "../stats/reliability.js";
 import { round, maskPII } from "../core/util.js";
@@ -171,10 +172,11 @@ export function tidyOptions(list, answered) {
   return { options: out, merged: rare.length > 1 || (rare.length === 1 && !isOther(rare[0])) ? rare.length : 0 };
 }
 
-/** 선택형과 복수응답을 설문지에 나온 순서로 (보고서·발표 공용). one: 하나만 고른 문항 */
+/** 선택형·복수응답·순위 문항을 설문지에 나온 순서로 (보고서·발표 공용). one: 하나만 고른 문항, depth: 순위 문항. 순위로 묶인 열은 따로 싣지 않는다 */
 export function choiceItems(A, codebook) {
   const at = new Map((codebook?.columns || []).map((c, i) => [c.key, i]));
-  return [...(A.single || []).map(m => ({ ...m, one: true })), ...(A.multi || [])].filter(m => m.options.length).sort((a, b) => (at.get(a.key) ?? 0) - (at.get(b.key) ?? 0));
+  const ranked = new Set((A.ranks || []).flatMap(m => m.keys));
+  return [...(A.single || []).filter(m => !ranked.has(m.key)).map(m => ({ ...m, one: true })), ...(A.multi || []), ...(A.ranks || [])].filter(m => m.options.length).sort((a, b) => (at.get(a.key) ?? 0) - (at.get(b.key) ?? 0));
 }
 
 /** 표와 그래프에 싣는 보기 순서: '없다 · 1~2번 · 3번 이상'처럼 순서가 있으면 설문지 순서로, 없으면 많은 순. options 는 늘 많은 순이다 */
@@ -197,6 +199,32 @@ export function multiStats(survey, col) {
   const raw = options.map((option, i) => ({ option, who: matrix[i].flatMap((x, k) => (x === 1 ? [k] : [])) }));
   const { options: opts, merged } = tidyOptions(raw, answered);
   return { merged, raw, key: col.key, label: col.label, answered, options: opts, totalSelections: opts.reduce((s, o) => s + o.n, 0) };
+}
+
+/**
+ * 순위 문항: 1순위·2순위…로 나뉜 열을 보기별로 모은다 (분모: 어느 순위에든 답한 사람)
+ * options[].n 은 순위와 상관없이 고른 사람 수, at[k] 는 k+1순위로 고른 사람 수, avg 는 고른 사람의 평균 순위.
+ * all: 보기 수만큼 순위를 매겨 합계가 뜻이 없는 문항. 이때는 평균 순위가 앞선 순으로 놓는다
+ */
+export function rankStats(survey) {
+  return findRanks(survey.singles || [], c => survey.values(c.key)).map(({ label, columns }) => {
+    const lists = columns.map(c => survey.values(c.key)), by = new Map();
+    let answered = 0;
+    for (let i = 0; i < survey.n; i++) {
+      const seen = new Set();
+      lists.forEach((l, k) => { const v = l[i]; if (v === null || seen.has(v)) return; seen.add(v); if (!by.has(v)) by.set(v, []); by.get(v).push([i, k]); });
+      if (seen.size) answered++;
+    }
+    const raw = [...by].map(([option, picks]) => ({ option, who: picks.map(p => p[0]) })), { options, merged } = tidyOptions(raw, answered);
+    const shown = new Set(options.filter(o => !o.other).map(o => o.option)), rest = [...by].filter(([o]) => !shown.has(o)).flatMap(([, p]) => p);
+    const all = by.size <= columns.length;
+    const out = options.map(o => {
+      const picks = o.other ? rest : by.get(o.option), at = lists.map((_, k) => new Set(picks.filter(p => p[1] === k).map(p => p[0])).size);
+      return { ...o, at, avg: picks.length ? mean(picks.map(p => p[1] + 1)) : NaN };
+    });
+    if (all) out.sort((a, b) => !!a.other - !!b.other || a.avg - b.avg);
+    return { key: columns[0].key, keys: columns.map(c => c.key), label, answered, depth: columns.length, all, options: out, merged };
+  });
 }
 
 /** 응답자 특성 빈도 */

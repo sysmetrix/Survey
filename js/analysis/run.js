@@ -1,5 +1,5 @@
 // 분석 총괄: Survey → AnalysisResult (보고서·대시보드 공통 입력)
-import { itemStats, numericStats, domainStats, npsStats, singleStats, multiStats, respondentProfile } from "./items.js";
+import { itemStats, numericStats, domainStats, npsStats, singleStats, multiStats, rankStats, respondentProfile } from "./items.js";
 import { crossAnalysis, numericCrossAnalysis, demographicAssociations } from "./cross.js";
 import { prepostAnalysis } from "./prepost.js";
 import { textAnalysis, DEFAULT_THEMES, isPraiseQuestion } from "./text.js";
@@ -63,7 +63,7 @@ export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact
     items, numerics: survey.numerics.map(c => numericStats(survey, c)), overallItem, domains: domainsRes.domains, total: domainsRes.total, reliability,
     nps: survey.nps.map(c => npsStats(survey, c)),
     single: (survey.singles || []).map(c => singleStats(survey, c)),
-    multi: survey.multis.map(c => multiStats(survey, c)),
+    multi: survey.multis.map(c => multiStats(survey, c)), ranks: rankStats(survey),
     cross: crossAnalysis(survey, items, domainsRes, basis),
     numericCross: numericCrossAnalysis(survey, survey.numerics, basis),
     associations: demographicAssociations(survey),

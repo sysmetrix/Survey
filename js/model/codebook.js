@@ -5,6 +5,7 @@ import { mergeColumn } from "./carry.js";
 import { detectColumn, adoptConstantItems, REVERSE_RE, directionOf, headerScale, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, tidyLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "./label-sets.js";
 import { DEFAULT_YEAR_SCHEME } from "./year-bucket.js";
+import { rankColumns } from "./ranks.js";
 import { matchPrePost } from "./prepost.js";
 import { isBlank, hash, toNum, halfWidth } from "../core/util.js";
 
@@ -115,6 +116,23 @@ function setDirections(columns, dataset) {
   }
 }
 
+/** "…1순위", "…2순위"로 나뉜 열은 모두 보기를 고른 문항이다(보기 번호를 점수로 읽지 않는다) */
+const ranksIn = (columns, dataset) => {
+  const valuesOf = c => rawColumn(dataset, c);
+  return rankColumns(columns, valuesOf, g => detectColumn(`${g.label} 1순위`, g.columns.flatMap(valuesOf)).role)
+    .map(g => ({ ...g, values: g.columns.flatMap(valuesOf) }));
+};
+function markRanks(columns, dataset) {
+  for (const { label, columns: cols, values } of ranksIn(columns, dataset)) {
+    const valueLabels = sameAnswers(values), coded = codesOnly({ role: "single" }, "", values);
+    cols.forEach((c, k) => Object.assign(c, {
+      role: "single", label: `${label} (${k + 1}순위)`, scale: null, labelMap: null, labelSetId: null, labelAmbiguous: false, options: null, delimiter: null,
+      reverse: false, domain: null, time: null, pairKey: null, retrospective: false, isOverall: false, probeKey: null, probeTime: null, yearScheme: null, valueLabels, constant: undefined,
+      detected: { role: "single", confidence: 0.8, reason: `${k + 1}순위로 고른 보기 — ${cols.length}개 순위를 한 표로 모아 싣습니다`, yearKind: null, binary: false, ...(coded ? { codesOnly: true } : {}) },
+    }));
+  }
+}
+
 /** 짝이 되는 문항이 척도인데 이쪽만 값이 한두 가지뿐이라 다르게 판별된 경우(전원 5점, 1·2점만 응답) 척도로 맞춘다 */
 function alignPairRoles(columns, dataset) {
   for (const c of columns) {
@@ -218,6 +236,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
       c.label = shortLabel(c.header, { keepTime: true });
     });
   }
+  markRanks(columns, dataset);
   alignPairRoles(columns, dataset);
   adoptConstantItems(columns);
   harmonizeScales(columns);
@@ -345,8 +364,13 @@ export function lintCodebook(codebook) {
 
 /** 이전 버전에서 주관식·응답자 특성으로 읽어 저장한 문항 중 지금 기준으로는 보기를 고르는 문항인 것 (직접 역할을 고친 문항은 제외) */
 export function choiceSuggestions(dataset, codebook) {
-  return codebook.columns.filter(c => ["text", "demographic"].includes(c.role) && (c.auto?.role === c.role || c.autoWas === c.role) && codebook.responseSheets?.includes(c.sheet) && dataset.sheets[c.sheet])
-    .map(c => ({ key: c.key, label: c.label, from: c.role, ...detectColumn(c.header, rawColumn(dataset, c)) })).filter(d => ["single", "multi"].includes(d.role)).map(({ key, label, from, role, options, delimiter }) => ({ key, label, from, role, options: options || null, delimiter: delimiter || null }));
+  // 순위로 답한 문항을 점수나 응답자 특성으로 읽어 저장한 경우
+  const auto = c => c.auto?.role === c.role || c.autoWas === c.role;
+  const ranked = ranksIn(codebook.columns.filter(c => codebook.responseSheets?.includes(c.sheet) && dataset.sheets[c.sheet]), dataset)
+    .flatMap(g => g.columns).filter(c => c.role !== "single" && auto(c)).map(c => ({ key: c.key, label: c.label, from: c.role, role: "single" }));
+  const seen = new Set(ranked.map(x => x.key));
+  return ranked.concat(codebook.columns.filter(c => ["text", "demographic"].includes(c.role) && (c.auto?.role === c.role || c.autoWas === c.role) && codebook.responseSheets?.includes(c.sheet) && dataset.sheets[c.sheet])
+    .map(c => ({ key: c.key, label: c.label, from: c.role, ...detectColumn(c.header, rawColumn(dataset, c)) })).filter(d => ["single", "multi"].includes(d.role)).map(({ key, label, from, role, options, delimiter }) => ({ key, label, from, role, options: options || null, delimiter: delimiter || null }))).filter((x, i) => i < ranked.length || !seen.has(x.key));
 }
 
 /**
