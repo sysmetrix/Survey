@@ -1,5 +1,8 @@
 // 공통 유틸리티 (DOM 비의존 — Node 테스트 가능)
 
+/** 전각 숫자·기호(５．（ ）)를 반각으로 — 한글 입력기로 친 숫자가 글자로 읽히지 않게 */
+export const halfWidth = s => String(s ?? "").replace(/[\uFF01-\uFF5E]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+
 /** 결측 판정: null/undefined/빈 문자열/공백 */
 export const isBlank = v => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
 
@@ -12,7 +15,7 @@ export function toNum(v) {
   if (isBlank(v)) return null;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v === "boolean") return NaN;
-  let s = String(v).trim();
+  let s = halfWidth(v).trim();
   if (/^[-+]?\d{1,3}(,\d{3})+(?!\d|\s*,)/.test(s)) s = s.replace(/,/g, "");
   if (/^[-+]?\d+(\.\d+)?$/.test(s)) return Number(s);
   const m = s.match(/^([-+]?\d+(?:\.\d+)?)\s*(?:점|\(|\.|\)|$|\s(?!\s*\d))/);
@@ -29,7 +32,9 @@ export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;"
 export function round(x, d = 2) {
   if (x === null || x === undefined || !Number.isFinite(x)) return x;
   const f = 10 ** d;
-  return Math.round((x + Number.EPSILON * Math.sign(x)) * f) / f;
+  // 51.25 가 부동소수로 51.24999… 가 되어 한 단계 낮게 적히지 않도록 유효숫자 13자리에서 정리한 뒤, 음수도 같은 크기로(0에서 멀어지게) 반올림
+  const v = Math.abs(x * f), r = v < 1e12 ? Math.round(Number(v.toPrecision(13))) : Math.round(v);
+  return Math.sign(x) * r / f || 0;
 }
 
 /** 고정 소수 문자열 (결측은 "-") */

@@ -2,9 +2,11 @@
 //   위: 얇은 도구 모음 두 줄(삽입 / 선택한 요소의 서식) · 왼쪽: 슬라이드 목록(끌어서 순서 변경) ·
 //   가운데: 슬라이드 · 오른쪽: 도구 모음에 못 넣는 것만(위치·크기·회전, 종류별 상세, 선택 없음=슬라이드 속성)
 // 계산은 present-edit-model.js(순수 함수), 드래그·키보드 연결은 present-canvas.js, 여기서는 화면·상태 연결만.
-import { state, allDeckSlides, deckSlides, blankCustomSlide, effectiveDeckOrder } from "../store.js";
+import { state, allDeckSlides, deckSlides, blankCustomSlide, effectiveDeckOrder, slideToEdit } from "../store.js";
 import { slideHtml, isCustomSlide } from "./present.js";
 import { elementsFromAutoSlide } from "../../present/edit/detach.js";
+import { staleFields } from "../../present/edit/keys.js";
+import { stripInlineMarks } from "../../report/inline-marks.js";
 import { revealScrollTop, fitLayoutHeight, createScrollMemory } from "../../present/edit/scroll-fit.js";
 import { installCanvasInteractions, installKeyboardNudge } from "../present-canvas.js";
 import * as M from "../present-edit-model.js";
@@ -28,6 +30,18 @@ const scrollMem = createScrollMemory();
 let revealSelected = true; // 슬라이드를 고르거나 넣거나 옮긴 직후에만: 선택한 썸네일이 목록 밖이면 가장 적게 굴려서 보이게
 const newElId = () => `el${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+/** 이미지 파일 → data URI. PPT 에 넣을 수 있는 PNG·JPEG 가 아니면(WebP·GIF 등) PNG 로 바꿔, 화면에는 보이는데 PPT 에서 빠지는 일이 없게 함 */
+async function readImage(file) {
+  const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error("이미지를 읽지 못했습니다")); r.readAsDataURL(file); });
+  if (/^data:image\/(png|jpeg);/.test(src)) return src;
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("이 브라우저가 열 수 없는 이미지 형식입니다. PNG나 JPG로 저장해 다시 넣어 주세요")); img.src = src; });
+  const k = Math.min(1, 2400 / Math.max(img.naturalWidth || 1200, img.naturalHeight || 800)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round((img.naturalWidth || 1200) * k)); c.height = Math.max(1, Math.round((img.naturalHeight || 800) * k));
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/png");
+}
+
 /** 상태를 고친 뒤: 되돌리기 기록 + 다시 그리기. 마우스를 누르고 있는 중(입력칸을 벗어나며 change 가 먼저 터진 경우)에는
  *  다시 그리기를 손을 뗀 뒤로 미룸 — 안 그러면 방금 누른 버튼이 사라져 첫 클릭이 먹통이 됨 */
 const commit = () => {
@@ -38,6 +52,7 @@ const commit = () => {
 
 function currentSlide() {
   const all = allDeckSlides();
+  if (slideToEdit.id) { selectedId = slideToEdit.id; selectedElId = null; revealSelected = true; slideToEdit.id = null; }
   if (!selectedId || !all.some(s => s.id === selectedId)) selectedId = all[0]?.id || null;
   return all.find(s => s.id === selectedId) || null;
 }
@@ -46,7 +61,7 @@ const elementsOf = slideId => entryOf(slideId)?.elements || [];
 const nextZ = slideId => Math.max(0, ...elementsOf(slideId).map(x => x.z || 1)) + 1;
 const titleOf = s => entryOf(s.id)?.text?.title ?? s.title;
 /** 자동 슬라이드 → 자유배치 요소(직접 고친 문구 포함). 순서가 바뀔 수 있어 쪽 번호는 넣지 않음 */
-const autoElements = s => elementsFromAutoSlide(s, { text: entryOf(s.id)?.text, org: state.settings.orgName || "" });
+const autoElements = s => elementsFromAutoSlide(s, { text: entryOf(s.id)?.text, textBase: entryOf(s.id)?.textBase, org: state.settings.orgName || "" });
 const stripUndef = o => { for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k]; return o; };
 
 function patchEntry(slideId, patch) {
@@ -320,7 +335,7 @@ function insertBarHtml(slide, custom, canRevertAuto, charts) {
 /** 아래 줄: 선택한 요소의 서식(요소 종류에 따라 달라짐) */
 function formatBarHtml(custom, el) {
   const hint = msg => `<div class="pe-toolbar pe-fmt" role="toolbar" aria-label="서식"><span class="pe-tb-label">서식</span><span class="pe-hint">${esc(msg)}</span></div>`;
-  if (!custom) return hint("자유배치로 바꾸면 요소를 골라 글꼴·색·정렬을 바꿀 수 있습니다.");
+  if (!custom) return hint("제목은 슬라이드에서 바로 눌러 고칠 수 있습니다. 글꼴·색·위치까지 바꾸려면 ‘자유배치로 바꾸기’를 누르세요.");
   if (!el) return hint("슬라이드에서 요소를 누르면 서식 도구가 나타납니다. (Tab: 다음 요소)");
   const textual = el.kind === "text" || el.kind === "richtext";
   const groups = [];
@@ -429,7 +444,10 @@ function slidePanelHtml(slide, custom) {
   const entry = entryOf(slide.id);
   const hasNotesOverride = Array.isArray(entry?.notes);
   const hidden = state.deckHidden.includes(slide.id);
+  const nText = custom ? 0 : Object.keys(entry?.text || {}).length, stale = nText ? staleFields(slide, entry) : [];
   return `<h3>슬라이드 속성</h3>
+    ${stale.length ? `<div class="hint warn-hint"><p><b>근거 수치가 바뀌었습니다.</b> 직접 고친 문구 ${stale.length}곳이 지금 분석 결과와 다를 수 있습니다.</p><ul>${stale.map(x => `<li>지금 자동 문구: ${esc(stripInlineMarks(x.auto))}</li>`).join("")}</ul></div>` : ""}
+    ${nText ? `<button class="btn sm ghost" data-act="pe-text-reset">${icon("undo", 14)}고친 문구를 자동 문구로 되돌리기</button>` : ""}
     ${custom ? `<p class="muted small">요소를 눌러 고르면 여기에 위치·크기 같은 상세 속성이 나타납니다.</p>` : `<p class="muted small">위쪽의 <b>자유배치로 바꾸기</b>를 누르면 요소를 하나씩 옮기고 꾸밀 수 있습니다. 배경색과 발표자 노트는 지금도 바꿀 수 있습니다.</p>`}
     <div class="pe-slide-field"><span class="pe-slide-label">배경색</span>
       <span class="row gap"><input class="pe-bg-in" type="color" value="${hexOf(slide.bg, "#ffffff")}" data-change="pe-slide-bg" aria-label="슬라이드 배경색"><button class="btn sm" data-act="pe-slide-bg-clear"${slide.bg ? "" : " disabled"}>지우기</button></span>
@@ -447,13 +465,14 @@ export function render() {
   }
   const slide = currentSlide();
   const idx = all.findIndex(s => s.id === slide.id);
+  const stageNo = Math.max(1, all.slice(0, idx + 1).filter(s => !state.deckHidden.includes(s.id)).length); // 발표 화면의 번호는 숨긴 슬라이드를 세지 않음
   const theme = resolvedTheme();
   const custom = isCustomSlide(slide);
   const canRevertAuto = custom && slide.type !== "custom";
   if (!custom || (selectedElId && !findEl(slide.id, selectedElId))) selectedElId = null;
   const el = selectedElId ? findEl(slide.id, selectedElId) : null;
-  return `<div class="page-head pe-head"><div><button class="btn ghost sm pe-back" data-act="back">${icon("left", 15)}${esc(viewLabel(prevView()))} 화면으로</button><h1>슬라이드 편집</h1></div>
-    <button class="btn primary" data-act="goto" data-to="present" data-sub="${idx + 1}">${icon("play", 16)}발표로 미리 보기</button>
+  return `<div class="page-head pe-head"><div><button class="btn ghost sm pe-back" ${prevView() === "present" ? `data-act="goto" data-to="present" data-sub="${stageNo}"` : `data-act="back"`}>${icon("left", 15)}${esc(viewLabel(prevView()))} 화면으로</button><h1>슬라이드 편집</h1></div>
+    <button class="btn primary" data-act="goto" data-to="present" data-sub="${stageNo}">${icon("play", 16)}발표로 미리 보기</button>
   </div>
   <div class="pe-tools">${insertBarHtml(slide, custom, canRevertAuto, M.chartChoices(all))}${formatBarHtml(custom, el)}</div>
   <div class="pe-layout">
@@ -554,10 +573,10 @@ export const actions = {
   },
   "pe-move-slide": el => {
     const slide = currentSlide(); if (!slide) return;
-    const order = effectiveDeckOrder();
+    const order = effectiveDeckOrder(), shown = allDeckSlides().map(s => s.id); // 순서에는 지금 자료에 없는 슬라이드 id 도 남아 있을 수 있음
     const idx = order.indexOf(slide.id);
-    const to = idx + (el.dataset.dir === "up" ? -1 : 1);
-    if (to < 0 || to >= order.length) return;
+    const to = order.indexOf(shown[shown.indexOf(slide.id) + (el.dataset.dir === "up" ? -1 : 1)]);
+    if (idx < 0 || to < 0) return;
     [order[idx], order[to]] = [order[to], order[idx]];
     state.deckOrder = order;
     revealSelected = true;
@@ -646,7 +665,8 @@ export const actions = {
     const file = el.files?.[0];
     if (!slide || !file) return;
     if (file.size > 8 * 1024 * 1024) { toast("이미지가 너무 큽니다(8MB 이하)", "bad"); el.value = ""; return; }
-    const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+    let src;
+    try { src = await readImage(file); } catch (e) { toast(e.message, "bad", 6000); el.value = ""; return; }
     const c = cascade(slide.id);
     insert(slide, { id: newElId(), kind: "image", x: 25 + c, y: 25 + c, w: 50, h: 40, rot: 0, z: nextZ(slide.id), src, fit: "cover", radius: 0, opacity: 1 });
     el.value = "";
@@ -656,7 +676,8 @@ export const actions = {
     const file = el.files?.[0];
     if (!cur || !file) return;
     if (file.size > 8 * 1024 * 1024) { toast("이미지가 너무 큽니다(8MB 이하)", "bad"); el.value = ""; return; }
-    const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+    let src;
+    try { src = await readImage(file); } catch (e) { toast(e.message, "bad", 6000); el.value = ""; return; }
     updateElement(slide.id, cur.id, { src });
     commit();
     el.value = "";
@@ -782,6 +803,11 @@ export const actions = {
   "pe-slide-notes-reset": () => {
     const slide = currentSlide(); if (!slide) return;
     patchEntry(slide.id, { notes: undefined });
+    commit();
+  },
+  "pe-text-reset": () => {
+    const slide = currentSlide(); if (!slide) return;
+    patchEntry(slide.id, { text: {}, textBase: {} });
     commit();
   },
   "pe-slide-hide": el => {

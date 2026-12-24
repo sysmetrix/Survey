@@ -1,7 +1,7 @@
 // 작업 내역 화면: 프로젝트별 버전 타임라인 · 변경 내용 비교 · 복원 · 고정 · 백업 · 보관 규칙 · 저장 공간
 import { state } from "../store.js";
 import {
-  cache, prefs, savePrefs, listSnapshots, projectForCarry, saveSnapshot, restoreSnapshot, resumeProject, deleteSnapshots, updateSnapshot, renameProject, deleteProject,
+  cache, prefs, savePrefs, listSnapshots, projectForCarry, saveSnapshot, restoreSnapshot, replacesOpenData, resumeProject, deleteSnapshots, updateSnapshot, renameProject, deleteProject,
   diffFor, exportBackup, importBackup, clearAllHistory, requestPersist, canUndo, canRedo, relTime, fmtDateTime, fmtBytes, v4Legacy, v4Export, v4Delete,
 } from "../history/manager.js";
 import { projectIdOf, KIND_LABEL, diffCount } from "../../history/snapshot.js";
@@ -10,14 +10,18 @@ import { esc, toast, download, readFileText, busy, option } from "../util.js";
 import { go, refresh } from "../router.js";
 import { icon } from "../icons.js";
 
-const view = { selected: null, loadedFor: null, snaps: [], loading: false, query: "", diffs: new Map(), askPass: null };
+const view = { selected: null, loadedFor: null, snapsOf: null, snaps: [], loading: false, query: "", diffs: new Map(), askPass: null };
 
 export function selectProject(id) { view.selected = id; view.loadedFor = null; view.diffs.clear(); view.askPass = null; }
+
+/** 불러온 목록이 어느 시점 것인지 — 화면을 보거나 떠나 있는 사이 자동 저장된 버전도 다시 읽도록 저장 시각까지 봄 */
+const stampOf = id => { const p = cache.projects.find(x => x.id === id); return `${id}|${p?.updatedAt || 0}|${p?.snapshotCount ?? ""}`; };
 
 async function loadSelected() {
   if (!view.selected || view.loading) return;
   view.loading = true;
-  try { view.snaps = await listSnapshots(view.selected); view.loadedFor = view.selected; }
+  const id = view.selected, stamp = stampOf(id);
+  try { view.snaps = await listSnapshots(id); view.snapsOf = id; if (view.selected === id) view.loadedFor = stamp; }
   catch (e) { toast(`내역을 읽지 못했습니다: ${e.message}`, "bad"); }
   finally { view.loading = false; refresh(); }
 }
@@ -52,7 +56,7 @@ function storageCard() {
 }
 
 function timelineHtml(project) {
-  if (view.loading || view.loadedFor !== project.id) return `<p class="muted">불러오는 중…</p>`;
+  if (view.snapsOf !== project.id) return `<p class="muted">불러오는 중…</p>`;
   if (!view.snaps.length) return `<p class="muted">저장된 버전이 없습니다.</p>`;
   const current = state.codebook && projectIdOf(state.codebook) === project.id;
   return `<ol class="timeline">${view.snaps.map((s, i) => {
@@ -129,7 +133,7 @@ export function render() {
 }
 
 export function mount() {
-  if (view.selected && view.loadedFor !== view.selected && !view.loading) loadSelected();
+  if (view.selected && view.loadedFor !== stampOf(view.selected) && !view.loading) loadSelected();
 }
 
 const snapById = id => view.snaps.find(s => s.id === id);
@@ -138,6 +142,7 @@ async function doRestore(id, passphrase = "") {
   busy(true, "복원 중…");
   try {
     const r = await restoreSnapshot(id, { passphrase });
+    if (r.mode === "needPassword") { view.askPass = id; setTimeout(() => document.getElementById("restorePass")?.focus(), 0); return; }
     view.askPass = null;
     if (r.mode === "applied") toast("선택한 버전으로 복원했습니다. 복원 직전 상태도 내역에 저장했습니다.", "ok", 5000);
     else if (r.mode === "full") { toast("원자료와 설정을 복원했습니다.", "ok", 5000); go("setup"); return; }
@@ -179,9 +184,7 @@ export const actions = {
   "hist-restore": async el => {
     const s = snapById(el.dataset.id);
     if (!s) return;
-    const sameData = state.codebook && projectIdOf(state.codebook) === projectIdOf(s.data?.codebook);
-    if (!sameData && s.hasData && s.dataEnc?.v !== 2) { view.askPass = s.id; refresh(); setTimeout(() => document.getElementById("restorePass")?.focus(), 0); return; }
-    if (state.dataset && !sameData && !confirm("지금 열린 설문과 다른 작업입니다. 현재 설정을 이 버전으로 바꿀까요? (현재 작업은 자동 저장된 내역에 남아 있습니다)")) return;
+    if (await replacesOpenData(s) && !confirm("지금 열린 자료와 다른 자료로 만든 버전입니다. 이 버전으로 바꿀까요? (현재 작업은 자동 저장된 내역에 남아 있습니다)")) return;
     await doRestore(s.id);
   },
   "hist-restore-pass": async el => doRestore(el.dataset.id, document.getElementById("restorePass")?.value || ""),

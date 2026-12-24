@@ -1,6 +1,6 @@
 // 파일 → Dataset {fileName, source, sheets:[{name, headers, rows}]}
 // XLSX(SheetJS)·Papa(PapaParse)는 인자로 주입 (브라우저 전역 / Node require)
-import { isBlank } from "../core/util.js";
+import { isBlank, toNum } from "../core/util.js";
 
 /** 바이트 → 문자열 (BOM → UTF-8 → EUC-KR 순) */
 export function decodeText(bytes) {
@@ -33,14 +33,51 @@ export function findHeaderRow(matrix) {
   return best;
 }
 
+const headText = v => (isBlank(v) ? "" : String(v).replace(/\s+/g, " ").trim());
+/**
+ * 두 줄 머리글(윗줄 '만족도'를 병합하고 아랫줄에 문항) → "만족도 [문항]" 한 줄. 두 줄 머리글이 아니면 null.
+ * 아랫줄 글자가 모두 병합된 묶음 아래에만 있고 나머지 칸은 비어 있을 때만 인정한다(첫 응답자를 머리글로 읽지 않게)
+ */
+function mergeSubHeader(top, sub) {
+  if (!Array.isArray(sub) || !sub.some(v => !isBlank(v))) return null;
+  const width = Math.max(top.length, sub.length), out = [];
+  let parent = "", under = 0, alone = 0;
+  for (let i = 0; i < width; i++) {
+    const t = top[i] || "", s = sub[i], inGroup = t ? !top[i + 1] && !isBlank(sub[i + 1]) : !!parent;
+    if (t) parent = inGroup ? t : "";
+    if (isBlank(s)) { if (t && !inGroup) alone++; out.push(t); continue; }
+    if (!inGroup || typeof s !== "string" || Number.isFinite(toNum(s))) return null;
+    out.push(`${parent} [${headText(s)}]`); under++;
+  }
+  return under >= 2 && alone >= 1 ? out : null;
+}
+/** 표 아래에 덧붙인 집계 행(합계·평균 …)의 이름표 */
+const TOTAL_ROW = /^(총?\s*합\s*계|총\s*계|소\s*계|계|(전체\s*)?평\s*균|총\s*점|표준\s*편차|응답(자)?\s*수|sum|total|average|mean)$/i;
+/** 이름표 말고는 숫자뿐인 집계 행인가 */
+const isTotalRow = r => {
+  const filled = r.filter(v => !isBlank(v));
+  return filled.length >= 2 && TOTAL_ROW.test(String(filled[0]).trim()) && filled.slice(1).every(v => typeof v === "number" || /^[-+]?[\d,]+(\.\d+)?\s*[%점명건]?$/.test(String(v).trim()));
+};
+const two = n => String(n).padStart(2, "0");
+/** 엑셀 날짜 칸 → 글자. 저장·복원과 시간대에 따라 하루가 어긋나지 않도록 읽을 때 한 번만 바꾼다 */
+function dateText(d) {
+  if (Number.isNaN(d.getTime())) return null;
+  const x = new Date(Math.round(d.getTime() / 1000) * 1000), day = `${x.getFullYear()}-${two(x.getMonth() + 1)}-${two(x.getDate())}`;
+  return x.getHours() || x.getMinutes() || x.getSeconds() ? `${day} ${two(x.getHours())}:${two(x.getMinutes())}:${two(x.getSeconds())}` : day;
+}
+
 /** 2차원 배열 → 시트 (헤더 정리, 빈 행 제거, 중복 헤더 번호 부여) */
 export function matrixToSheet(name, matrix) {
   const m = matrix.filter(r => Array.isArray(r));
   if (!m.length) return { name, headers: [], rows: [] };
   const h = findHeaderRow(m);
-  const rawHeaders = m[h].map(v => (isBlank(v) ? "" : String(v).replace(/\s+/g, " ").trim()));
+  const top = m[h].map(headText), merged = mergeSubHeader(top, m[h + 1]);
+  const rawHeaders = merged || top;
   // 뒤쪽 완전 빈 열 제거
-  const body = m.slice(h + 1).filter(r => r.some(v => !isBlank(v)));
+  const body = m.slice(h + (merged ? 2 : 1)).filter(r => r.some(v => !isBlank(v)));
+  // 맨 아래 합계·평균 행은 응답자가 아니다
+  let droppedTotals = 0;
+  while (body.length > 1 && isTotalRow(body.at(-1))) { body.pop(); droppedTotals++; }
   let width = rawHeaders.length;
   while (width > 0 && !rawHeaders[width - 1] && body.every(r => isBlank(r[width - 1]))) width--;
   const seen = new Map();
@@ -53,9 +90,9 @@ export function matrixToSheet(name, matrix) {
   const rows = body.map(r => headers.map((_, i) => {
     const v = r[i];
     if (isBlank(v)) return null;
-    return typeof v === "string" ? v.trim() : v;
+    return typeof v === "string" ? v.trim() : v instanceof Date ? dateText(v) : v;
   }));
-  return { name, headers, rows };
+  return { name, headers, rows, ...(droppedTotals ? { droppedTotals } : {}) };
 }
 
 export function detectSource(sheets) {
@@ -92,5 +129,5 @@ export function parseFile(bytes, fileName, { XLSX, Papa }) {
   const ext = fileName.split(".").pop().toLowerCase();
   if (ext === "csv" || ext === "tsv" || ext === "txt") return parseCsv(bytes, fileName, Papa);
   if (ext === "xlsx" || ext === "xls" || ext === "xlsm") return parseWorkbook(bytes, fileName, XLSX);
-  throw new Error("지원하지 않는 파일 형식입니다 (.xlsx .xls .csv .tsv)");
+  throw new Error("지원하지 않는 파일 형식입니다. 엑셀에서 .xlsx 또는 .csv로 저장한 뒤 다시 올려 주세요.");
 }

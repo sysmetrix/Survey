@@ -1,6 +1,6 @@
 // ⑤ 보고서 화면: 편집 가능한 미리보기 + 한글 문서 서식(글꼴·크기·줄 간격) + HWPX/인쇄/복사/프로젝트 저장
 import { state, compute, reportBlocks, invalidate, persistSettings } from "../store.js";
-import { finalizeBlocks, blocksToText, chartSvg } from "../../report/model.js";
+import { finalizeBlocks, blocksToText, chartSvg, QUOTE_KEY, quoteTwins } from "../../report/model.js";
 import { blocksToHtml, splitChapters, titleBlockHtml } from "../../report/render-html.js";
 import { renderHwpx } from "../../report/render-hwpx.js";
 import { loadJSZip } from "../jszip-loader.js";
@@ -127,7 +127,6 @@ function formatPanel() {
 }
 
 /** 보고서에 실제로 실리는 응답자 원문(주관식 인용) 항목 — 숨긴 문장·뺀 장은 blocks 에 이미 없음 */
-const QUOTE_KEY = /^text\..+\.q[pi]\d+$/;
 export const quoteItems = blocks => blocks.filter(b => b.type === "bullets").flatMap(b => b.items).filter(it => QUOTE_KEY.test(it.key || ""));
 
 /** 내보내기 전 확인: 자동 가림이 놓칠 수 있는 이름·학교·별명은 사람이 봐야 하므로 인용문을 한곳에 모아 보여 준다 */
@@ -320,8 +319,13 @@ export const actions = {
     state.hiddenChapters = el.checked ? state.hiddenChapters.filter(x => x !== k) : [...new Set([...state.hiddenChapters, k])];
     refresh();
   },
-  "hide-item": el => { state.hidden = [...new Set([...state.hidden, el.dataset.key])]; refresh(); },
-  "reset-item": el => { delete state.overrides[el.dataset.key]; delete state.overrideBase[el.dataset.key]; refresh(); },
+  "hide-item": el => {
+    const twins = quoteTwins(compute().blocksRaw, el.dataset.key).filter(k => !state.hidden.includes(k));
+    state.hidden = [...new Set([...state.hidden, el.dataset.key, ...twins])];
+    if (twins.length) toast("같은 의견이 실린 다른 자리도 함께 뺐습니다.", "info", 3000);
+    refresh();
+  },
+  "reset-item": el => { for (const k of [el.dataset.key, ...quoteTwins(compute().blocksRaw, el.dataset.key)]) { delete state.overrides[k]; delete state.overrideBase[k]; } refresh(); },
   "reset-all": () => { state.overrides = {}; state.overrideBase = {}; refresh(); },
   "unhide-all": () => { state.hidden = []; refresh(); },
   "include-data": el => { includeData = el.checked; },

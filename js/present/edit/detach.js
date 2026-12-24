@@ -3,7 +3,8 @@
 // 그 CSS 가 바뀌면 여기도 함께 손봐야 함(tests/present/detach.test.js 가 대표 값을 고정해 드리프트를 잡아냄).
 // 계산은 모두 cqw(슬라이드 폭의 1%) 단위로 하고, 요소로 만들 때만 저장 단위(폭·높이 각각의 백분율)로 바꿈.
 // 글자 줄 수는 어림으로 재서 상자 높이와 다음 요소 위치를 정함 — 긴 제목이 아래 글과 겹치지 않게.
-import { parseInline } from "../../report/inline-marks.js";
+import { parseInline, literal } from "../../report/inline-marks.js";
+import { fieldText, statField } from "./keys.js";
 import { textWidth, wrap } from "../../charts/svg.js";
 import { maskPII } from "../../core/util.js";
 
@@ -53,6 +54,7 @@ function toneEls(tone, x, y, size) {
 }
 function eyebrow(section, x, y) {
   if (!section) return [];
+  section = literal(section);
   return [shapeEl({ x, y: y + 0.7, w: 2, h: 0.26, fill: EYEBROW }), textEl({ x: x + 2.8, y, w: 60, h: 1.7, markup: section, fontSize: 1.15, weight: "bold", color: EYEBROW })];
 }
 /** 머리글(장 이름·제목·부제) → 요소와 본문이 시작되는 높이 */
@@ -73,9 +75,9 @@ function head(s, t) {
 /** 바닥글(출처 · 기관명 · 쪽 번호). 쪽 번호는 순서가 굳은 내보내기에서만 넣음 */
 function foot(s, { org, index, total }) {
   const edge = s.type === "cover" || s.type === "end", out = [];
-  const right = [org, !edge && total ? `${index + 1} / ${total}` : ""].filter(Boolean).join(" · ");
+  const right = [literal(org), !edge && total ? `${index + 1} / ${total}` : ""].filter(Boolean).join(" · ");
   if (!edge) out.push(shapeEl({ x: PAD_X, y: FOOT_Y, w: FULL_W, h: 0.1, fill: LINE }));
-  if (!edge && s.source) out.push(textEl({ x: PAD_X, y: FOOT_Y + 1.2, w: 64, h: 1.4, markup: clampLines(s.source, 64, 0.95, 1), fontSize: 0.95, color: MUTED }));
+  if (!edge && s.source) out.push(textEl({ x: PAD_X, y: FOOT_Y + 1.2, w: 64, h: 1.4, markup: clampLines(literal(s.source), 64, 0.95, 1), fontSize: 0.95, color: MUTED }));
   if (right) out.push(textEl({ x: 100 - PAD_X - 25, y: FOOT_Y + 1.2, w: 25, h: 1.4, markup: right, fontSize: 0.95, align: "right", color: MUTED }));
   return out;
 }
@@ -86,7 +88,7 @@ function coverEls(s, t) {
   // 작은 이름표: 폭을 재어 줄을 나눔
   const chips = [], chipH = 2.7;
   let cx = 0, cy = 0;
-  for (const c of s.chips || []) {
+  for (const c of (s.chips || []).map(literal)) {
     const cw = Math.min(w, textWidth(plain(c), 1.15) * SAFETY + 2.8);
     if (cx && cx + cw > w) { cx = 0; cy += chipH + 0.8; }
     chips.push({ c, x: cx, y: cy, w: cw });
@@ -112,7 +114,8 @@ function coverEls(s, t) {
 function statsEls(s, t) {
   const { out, top } = head(s, t), n = s.stats.length || 1, gap = 1.6;
   const rows = n === 5 ? [3, 2] : n <= 4 ? [n] : Array.from({ length: Math.ceil(n / 3) }, (_, i) => Math.min(3, n - i * 3));
-  const cards = s.stats.map((st, i) => ({ st, label: t(`stats.${i}.label`, st.label), value: `${t(`stats.${i}.value`, st.value)}${st.unit || ""}`, sub: t(`stats.${i}.sub`, st.sub || "") }));
+  const f0 = (st, i, part) => { const [k, old] = statField(st, i, part); return t(k, st[part] || "", old); };
+  const cards = s.stats.map((st, i) => ({ st, label: f0(st, i, "label"), value: `${f0(st, i, "value")}${st.unit || ""}`, sub: f0(st, i, "sub") }));
   let i = 0;
   const laid = rows.map(k => { const w = (FULL_W - gap * (k - 1)) / k, cs = cards.slice(i, (i += k)); return { w, cs, subH: Math.max(1.5, ...cs.map(c => textH(c.sub, w - 4.4 - (TONE[c.st.tone] ? 2 : 0), 1.1))) }; });
   const total = f => laid.reduce((h, r) => h + f.pad * 2 + 1.7 + 0.7 + f.fs * 1.3 + 0.5 + r.subH, 0) + gap * (laid.length - 1);
@@ -136,7 +139,7 @@ function statsEls(s, t) {
 }
 
 function heroEls(s, t) {
-  const { out, top } = head(s, t), w = FULL_W * 0.33, value = `${t("hero.value", s.hero.value)}${s.hero.unit || ""}`, cap = t("hero.caption", s.hero.caption), facts = s.hero.facts || [];
+  const { out, top } = head(s, t), w = FULL_W * 0.33, value = `${t("hero.value", s.hero.value)}${s.hero.unit || ""}`, cap = t("hero.caption", s.hero.caption), facts = (s.hero.facts || []).map(literal);
   const fs = fitFont(value, w, 8.4), vh = fs * 1.3, ch = textH(cap, w, 1.55);
   const h = f => vh + 0.8 + ch + 1.2 + (facts.length ? 1.2 + bulletsH(facts, w, f) : 0);
   const f = firstFit([1.3, 1.2, 1.1, 1], h, BODY_BOTTOM - top);
@@ -156,7 +159,7 @@ function voiceEls(s, t) {
   if (s.chart) out.push(chartEl({ x: PAD_X, y: top, w: left, h: BODY_BOTTOM - top, chart: s.chart }));
   // 화면과 같이 내보내기 직전에도 개인정보를 한 번 더 가림
   const groups = [["좋았던 점", s.quotes?.positive, "good"], ["개선이 필요한 점", s.quotes?.improve, "critical"]]
-    .filter(g => g[1]?.length).map(([title, qs, tone]) => ({ title, tone, qs: qs.map(q => maskPII(typeof q === "string" ? q : q?.text ?? "")) }));
+    .filter(g => g[1]?.length).map(([title, qs, tone]) => ({ title, tone, qs: qs.map(q => literal(maskPII(typeof q === "string" ? q : q?.text ?? ""))) }));
   const lay = f => groups.map(g => ({ ...g, qs: g.qs.map(q => { const text = clampLines(q, iw, f.fs, f.max); return { text, h: textH(text, iw, f.fs) + 2 }; }) }));
   const height = f => lay(f).reduce((h, g) => h + 3 + g.qs.reduce((a, q) => a + q.h + 0.9, 0), 0) + (groups.length - 1) * 1.1;
   const f = firstFit([{ fs: 1.3, max: 3 }, { fs: 1.3, max: 2 }, { fs: 1.15, max: 2 }, { fs: 1.1, max: 1 }], height, BODY_BOTTOM - top);
@@ -176,7 +179,7 @@ function voiceEls(s, t) {
 
 function columnsEls(s, t) {
   const { out, top } = head(s, t), n = Math.max(3, s.columns.length), gap = 1.8, w = (FULL_W - gap * (n - 1)) / n, iw = w - 4.4;
-  const cols = s.columns.map((c, i) => ({ tone: c.tone, title: t(`columns.${i}.title`, c.title), items: c.items?.length ? c.items : ["해당 없음"] }));
+  const cols = s.columns.map((c, i) => ({ tone: c.tone, title: t(`columns.${i}.title`, c.title), items: c.items?.length ? c.items.map(literal) : ["해당 없음"] }));
   const tw = c => iw - (TONE[c.tone] ? 2.2 : 0);
   const titleH = Math.max(...cols.map(c => textH(c.title, tw(c), 1.45)));
   const h = f => 4.4 + titleH + 1 + Math.max(...cols.map(c => bulletsH(c.items, iw, f)));
@@ -202,10 +205,10 @@ function chartEls(s, t) {
   const { out, top } = head(s, t), aw = FULL_W * 0.27, w = s.aside ? FULL_W - aw - GAP : FULL_W;
   if (s.chart) out.push(chartEl({ x: PAD_X, y: top, w, h: BODY_BOTTOM - top, chart: s.chart }));
   if (s.aside) {
-    const x = PAD_X + w + GAP, iw = aw - 4.4, items = s.aside.items || [], titleH = textH(s.aside.title, iw, 1.45);
+    const x = PAD_X + w + GAP, iw = aw - 4.4, items = (s.aside.items || []).map(literal), asideTitle = literal(s.aside.title), titleH = textH(asideTitle, iw, 1.45);
     const h = f => 4 + titleH + (items.length ? 1 + bulletsH(items, iw, f) : 0);
     const f = firstFit([1.3, 1.2, 1.1, 1, 0.9, 0.8], h, BODY_BOTTOM - top), y = centerY(top, h(f));
-    out.push(cardEl(x, y, aw, h(f)), textEl({ x: x + 2.2, y: y + 2, w: iw, h: titleH, markup: s.aside.title, fontSize: 1.45, weight: "bold", color: INK }));
+    out.push(cardEl(x, y, aw, h(f)), textEl({ x: x + 2.2, y: y + 2, w: iw, h: titleH, markup: asideTitle, fontSize: 1.45, weight: "bold", color: INK }));
     if (items.length) out.push(bulletsEl({ x: x + 2.2, y: y + 3 + titleH, w: iw, h: bulletsH(items, iw, f), items, fontSize: f, color: INK }));
   }
   return out;
@@ -215,10 +218,10 @@ const BY_TYPE = { cover: coverEls, stats: statsEls, hero: heroEls, voice: voiceE
 
 /**
  * @param {ReturnType<typeof import("../deck.js").buildDeck>[number]} s
- * @param {{text?:Object<string,string>, org?:string, index?:number, total?:number}} [ctx]
- *   text: 사용자가 직접 고친 문구(state.deckOverrides.bySlide[id].text), org: 바닥글 기관명, index·total: 쪽 번호(없으면 생략)
+ * @param {{text?:Object<string,string>, textBase?:Object<string,string>, org?:string, index?:number, total?:number}} [ctx]
+ *   text·textBase: 사용자가 직접 고친 문구와 고칠 당시의 자동 문구(state.deckOverrides.bySlide[id]), org: 바닥글 기관명, index·total: 쪽 번호(없으면 생략)
  */
 export function elementsFromAutoSlide(s, ctx = {}) {
-  const t = (field, auto) => ctx.text?.[field] ?? auto;
+  const t = (field, auto, legacy) => fieldText(ctx, field, auto, legacy);
   return [...(BY_TYPE[s.type] || chartEls)(s, t), ...foot(s, ctx)];
 }

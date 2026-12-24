@@ -9,6 +9,7 @@ import { loadJSZip } from "../jszip-loader.js";
 import { pairsOf } from "../../model/codebook.js";
 import { f1, f2 } from "../../narrative/vocab.js";
 import { esc, option, levelBadge, toast, download, readFileText, readFileBytes, busy, nextFrame } from "../util.js";
+import { prefs as historyPrefs } from "../history/manager.js";
 import { refresh } from "../router.js";
 import { icon } from "../icons.js";
 import { isFeatureOn, isAdminPreview } from "../../admin/flags-client.js";
@@ -192,7 +193,7 @@ export function render() {
     <div class="row between wrap">
       <h2 class="flush">사업정보 · 논리모형 <span class="badge muted">선택 · 고급</span>${hasLm ? ` <span class="badge ok">입력됨</span>` : ""}${state.businessFound?.business ? ` <span class="badge ok">엑셀 시트 반영</span>` : ""}${state.businessFound?.doc ? ` <span class="badge ok">문서에서 초안 반영 · 확인 필요</span>` : ""}</h2>
       <div class="business-actions" role="toolbar" aria-label="사업 정보 도구">
-        <button class="btn sm business-action primary" data-act="save-preset" title="사업 정보와 성과지표 설정을 JSON 파일로 저장">${icon("download", 16)}<span>설정 저장</span></button>
+        <button class="btn sm business-action" data-act="save-preset" title="사업 정보와 성과지표 설정을 다른 PC로 옮기거나 다시 쓸 때 받는 파일(JSON)">${icon("download", 16)}<span>설정 파일 받기</span></button>
         <label class="btn sm business-action" title="저장한 사업 설정 JSON 파일 가져오기">${icon("upload", 16)}<span>설정 가져오기</span><input type="file" accept=".json" data-change="load-preset" class="sr-only"></label>
         <label class="btn sm business-action" title="HWPX 사업계획서에서 사업 정보·논리모형·성과지표 채우기">${icon("doc", 16)}<span>문서로 채우기</span><input type="file" accept=".hwpx" data-change="load-plan-doc" class="sr-only"></label>
         <div class="rt-pop-wrap">
@@ -276,6 +277,7 @@ export const actions = {
   "save-preset": () => {
     const json = JSON.stringify({ app: "survey-v5-business", logicModel: state.logicModel, kpis: state.kpis }, null, 1);
     download(json, `사업정보_${state.logicModel.programName || "성과지표"}.json`, "application/json");
+    toast(`설정 파일을 내려받았습니다.${historyPrefs.autosave ? " 지금 작업은 이 브라우저에 자동으로 저장됩니다." : ""}`, "ok", 5000);
   },
   "load-preset": async el => {
     const f = el.files?.[0]; if (!f) return;
@@ -370,6 +372,8 @@ function pickKpi(k) {
   return o;
 }
 function nextKpiNo() {
-  const nums = state.kpis.map(k => Number(String(k.id).replace(/\D/g, ""))).filter(Number.isFinite);
+  // 지운 지표의 번호를 다시 쓰면 그 지표에 고쳐 둔 문장이 새 지표에 붙으므로, 문장 키에 남은 번호도 피한다
+  const used = [...Object.keys(state.overrides), ...state.hidden].map(k => /\.K(\d+)(?:\.|$)/.exec(k)?.[1]).filter(Boolean).map(Number);
+  const nums = [...state.kpis.map(k => Number(String(k.id).replace(/\D/g, ""))).filter(Number.isFinite), ...used];
   return (nums.length ? Math.max(...nums) : 0) + 1;
 }

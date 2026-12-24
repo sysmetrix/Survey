@@ -1,6 +1,6 @@
 // 코드북: 열 역할·척도·영역·사전사후 짝·성과지표 연결 — 모든 분석의 기준
 import { mergeColumn } from "./carry.js";
-import { detectColumn, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
+import { detectColumn, adoptConstantItems, REVERSE_RE, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "./label-sets.js";
 import { DEFAULT_YEAR_SCHEME } from "./year-bucket.js";
 import { matchPrePost } from "./prepost.js";
@@ -105,7 +105,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
         role: det.role, scale: det.scale || null, labelMap: det.labelMap || null, labelSetId: det.labelSetId || null, labelAmbiguous: !!det.labelAmbiguous,
         options: det.options || null, delimiter: det.delimiter || null,
         // 헤더에 역문항 표시가 있으면 역채점 (예: "…지루했다(역문항)", "(R)")
-        reverse: det.role === "likert" && /역\s*문항|역\s*채점|\(R\)|\[R\]/i.test(header), missingCodes: [], valueLabels: null,
+        reverse: det.role === "likert" && REVERSE_RE.test(header), missingCodes: [], valueLabels: null,
         // 자동 판별이 찾은 결측 코드 후보(99·'잘 모르겠다' 등) — 자동 적용하지 않고 데이터 설정 화면에서 지정을 제안
         missingSuggest: det.suggestMissing?.length ? [...det.suggestMissing] : null,
         domain: gridParent(header), competency: null,
@@ -114,6 +114,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
         retrospective: !!t?.retrospective,
         isOverall: det.role === "likert" && isOverallHeader(header),
         pii: !!det.pii, kpiIds: [],
+        ...(det.constant !== undefined ? { constant: det.constant } : {}),
         probeKey: t?.pairKey ?? null, probeTime: t?.time ?? null,
         observedMax: nums.length ? Math.max(...nums) : undefined,
         detected: { role: det.role, confidence: det.confidence, reason: det.reason, yearKind: det.yearKind || null, binary: !!det.binary },
@@ -130,6 +131,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
     });
   }
   alignPairRoles(columns, dataset);
+  adoptConstantItems(columns);
   harmonizeScales(columns);
   harmonizePairScales(columns);
   harmonizeLabelScales(columns, dataset);
@@ -158,7 +160,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
       time: c.time, isOverall: c.isOverall, yearScheme: c.yearScheme, yearRefYear: c.yearRefYear,
       scaleGuessed: !!c.scaleGuessed,
     };
-    ["observedMax", "probeKey", "probeTime", "scaleGuessed"].forEach(k => delete c[k]);
+    ["observedMax", "constant", "probeKey", "probeTime", "scaleGuessed"].forEach(k => delete c[k]);
   });
 
   return {

@@ -19,12 +19,12 @@ function matchOpen(s, i, mark) {
 /** from 위치부터 짝이 맞는 닫는 표시를 찾음(바로 다음 자리=빈 내용, 앞이 공백이면 그 자리는 서식으로 안 침) */
 function findClose(s, from, mark) {
   const tok = mark === "color" ? COLOR_CLOSE : PLAIN_DELIMS[mark];
-  let i = s.indexOf(tok, from);
-  while (i >= 0) {
-    if (i === from) return -1; // 빈 내용
+  if (s.startsWith(tok, from)) return -1; // 빈 내용
+  for (let i = from; i < s.length; i++) {
+    if (s[i] === "\\") { i++; continue; } // 이스케이프한 글자는 닫는 표시가 아님
+    if (!s.startsWith(tok, i)) continue;
     const before = s[i - 1];
     if (mark === "color" || (!/\s/.test(before) && before !== tok[0])) return i;
-    i = s.indexOf(tok, i + 1);
   }
   return -1;
 }
@@ -63,6 +63,9 @@ export function parseInline(text, marks = {}) {
 
 /** 문장에 그대로 있던 *_+~{\\ 같은 글자가 서식 표시로 잘못 읽히지 않게 이스케이프(리치 텍스트 편집기 저장용) */
 export const escapeLiteral = s => String(s ?? "").replace(/[\\*_+~{]/g, m => `\\${m}`);
+
+/** 응답자 글·문항 이름처럼 '서식이 아닌 글'을 문장에 넣을 때: 서식 표시로 읽힐 수 있는 곳만 이스케이프(^_^ · ~~ · ++) */
+export const literal = s => String(s ?? "").replace(/\\|_|\*\*|~~|\+\+|\{c:/g, m => [...m].map(c => (/[a-z:]/.test(c) ? c : `\\${c}`)).join(""));
 
 /** 서식 표시를 지운 순수 글자만 (일반 텍스트로 내보낼 때) */
 export const stripInlineMarks = text => parseInline(text).map(r => r.text).join("");

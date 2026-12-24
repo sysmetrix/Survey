@@ -1,3 +1,4 @@
+import { halfWidth } from "../core/util.js";
 // 척도 응답 라벨 사전 — 구글폼·네이버폼·타입폼·탈리폼 등 문자 응답을 점수로 변환
 // 각 세트: levels[i] = 점수 (min + i) 에 해당하는 동의어 목록 (normLabel 로 정규화된 형태)
 // family: 같은 계열(예: 동의 4점/5점/7점)은 문항 간 척도 통일 대상
@@ -22,7 +23,7 @@ export const LABEL_SETS = [
   },
   {
     id: "agree7", family: "agree", name: "동의(7점)", min: 1, max: 7, levels: [
-      ["전혀그렇지않다"], ["그렇지않다"], ["약간그렇지않다", "조금그렇지않다"], ["보통이다", "보통"],
+      ["전혀그렇지않다", "매우그렇지않다"], ["그렇지않다"], ["약간그렇지않다", "조금그렇지않다"], ["보통이다", "보통"],
       ["약간그렇다", "조금그렇다"], ["그렇다"], ["매우그렇다"],
     ],
   },
@@ -101,9 +102,11 @@ export const isMissingLabel = v => MISSING_LABELS.has(normLabel(v));
 
 const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩";
 
-/** 라벨 정규화: 앞 번호·원문자·공백·구두점 제거, 소문자 */
+/** 라벨 정규화: 앞 번호·원문자·뒤에 붙은 점수("(5점)")·공백·구두점 제거, 소문자 */
 export function normLabel(v) {
-  return String(v ?? "")
+  return halfWidth(v)
+    .replace(/^\s*\d{1,2}\s*점?\s*\((?!\s*\d+\s*점?\s*\))(.+)\)\s*$/, "$1")   // "5 (매우 그렇다)"
+    .replace(/(\D)\s*[(\[]\s*\d{1,2}\s*점?\s*[)\]]\s*$/, "$1")   // "매우 그렇다(5점)"
     .replace(/^\s*[(\[]?\s*\d{1,2}\s*[)\].:점]\s*/, "")
     .replace(/^[①-⑩]\s*/, "")
     .replace(/[\s.,·~!?"'()（）\[\]\-_/]/g, "")
@@ -112,7 +115,7 @@ export function normLabel(v) {
 
 /** 문자열 앞 번호/원문자에서 숫자 추출 ("5. 매우 그렇다", "(4) 그렇다", "③") */
 export function leadingNumber(v) {
-  const s = String(v ?? "").trim();
+  const s = halfWidth(v).trim();
   const c = CIRCLED.indexOf(s[0]);
   if (c >= 0) return c + 1;
   const m = s.match(/^[(\[]?\s*(\d{1,2})\s*(?:[)\].점]|:(?!\d)|$|\s)/);

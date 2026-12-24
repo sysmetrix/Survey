@@ -20,3 +20,25 @@ export const fieldKey = (slideId, field) => `deck:${slideId}.${field}`;
 export const elKey = (slideId, elId) => `deck:${slideId}.el:${elId}`;
 export const blockKey = (slideId, elId, blockIdx) => `deck:${slideId}.el:${elId}.b${blockIdx}`;
 export const cellKey = (slideId, elId, row, col) => `deck:${slideId}.el:${elId}.td${row}-${col}`;
+
+/** 자동 슬라이드 문구에 직접 고친 값을 얹음. legacy: 예전 버전이 순번으로 저장한 필드(stats.0.label) —
+ *  고칠 당시의 자동 문구가 지금과 같을 때만 씀(타일이 늘거나 줄면 순번이 다른 타일을 가리키므로) */
+export function fieldText(entry, field, auto, legacy) {
+  const t = entry?.text;
+  if (t?.[field] !== undefined) return t[field];
+  if (legacy && t?.[legacy] !== undefined && entry.textBase?.[legacy] === auto) return t[legacy];
+  return auto;
+}
+export const statField = (st, i, part) => [`stats.${st.id ?? i}.${part}`, st.id ? `stats.${i}.${part}` : undefined];
+
+/** 자동 슬라이드에서 고칠 수 있는 문구 [필드, 자동 문구] */
+export function autoFields(s) {
+  return [["title", s.title], s.subtitle && ["subtitle", s.subtitle],
+    ...(s.stats || []).flatMap((st, i) => ["label", "value", "sub"].map(p => [statField(st, i, p)[0], st[p] || ""])),
+    s.hero && ["hero.value", s.hero.value], s.hero && ["hero.caption", s.hero.caption],
+    ...(s.type === "columns" ? s.columns.map((c, i) => [`columns.${i}.title`, c.title]) : [])].filter(Boolean);
+}
+/** 고친 뒤 근거 수치가 바뀌어 지금 자동 문구와 어긋난 것 [{field, text, auto}] */
+export const staleFields = (s, entry) => autoFields(s)
+  .filter(([f, auto]) => entry?.text?.[f] !== undefined && entry.textBase?.[f] !== undefined && entry.textBase[f] !== auto && entry.text[f] !== auto)
+  .map(([field, auto]) => ({ field, text: entry.text[field], auto }));

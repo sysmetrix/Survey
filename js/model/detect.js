@@ -1,6 +1,7 @@
 // 열 역할 자동 판별 — 직원이 "데이터 설정" 화면에서 검토·수정하는 초안을 만든다
-import { toNum, isBlank } from "../core/util.js";
-import { matchLabelSet, leadingNumber } from "./label-sets.js";
+import { toNum, isBlank, halfWidth } from "../core/util.js";
+import { matchLabelSet, leadingNumber, isMissingLabel } from "./label-sets.js";
+import { splitMulti } from "./recode.js";
 
 export const ROLES = {
   id: "응답자 ID", demographic: "응답자 특성", likert: "척도 문항", nps: "추천의향(NPS)",
@@ -13,6 +14,20 @@ const WEAK_ID_RE = /network\s*id|token|response\s*type/i; // 이름만으로는 
 const PII_RE = /이름|성명|성함|실명|닉네임|별명|(참여자|참가자|학생|응답자|신청자|청소년|아동|자녀|보호자|학부모)\s*명(?![가-힣])|^\s*보호자\s*$|연락처|전화|휴대|핸드폰|이메일|e-?mail|메일\s*주소|주소|생년월일|카카오/i;
 const NPS_RE = /추천/;
 const DEMOG_RE = /^\s*(\d+[.)]\s*)?(성별|학년|연령(대)?|나이|지역|거주\s*지역|학교(급|명)?|소속|신분|구분|참여자\s*유형|유형|참여\s*(횟수|경로|기간|회차)|직업|가구\s*형태|학급|반|기수|회차|프로그램(명)?|참여\s*프로그램)\s*$/;
+/** "귀하의 학년은 무엇입니까?", "올해 참여 횟수(회)"처럼 문장으로 물은 응답자 특성 */
+const DEMOG_ASK_RE = /(성별|학년|나이|연령대?|거주지역?|거주\s*지역|학교\s*급|(참여|방문|이용)\s*(횟수|회차))\s*(은|는|이|가|을|를)?\s*($|[(\[:?？]|무엇|어떻게|어디|몇|선택|골라|고르|체크|표시|입력|적어|써)|몇\s*(번|회|살|세|학년|명|시간|차례)/;
+const isDemogHeader = h => DEMOG_RE.test(h) || (DEMOG_ASK_RE.test(h) && !/만족|도움|유익|적절|충분|수준|정도/.test(h));
+/** 칸을 비우는 대신 적은 줄표·점 */
+const isDash = v => /^\s*[-–—.·]+\s*$/.test(String(v));
+const wordsOf = v => halfWidth(v).replace(/^\s*[(\[]?\s*[-+]?\d+(\.\d+)?\s*[)\].:]?\s*(점|회|번|명|살|세|시간|분|일|년|개|학년|급|원|%)?/, "").replace(/[\s()[\]]/g, "");
+/** 번호 뒤에 뜻이 적힌 보기인가 ("1. 초등학교") */
+const isWorded = v => typeof v === "string" && toNum(v) !== null && Number.isFinite(toNum(v)) && /[가-힣A-Za-z]{2}/.test(wordsOf(v));
+/** 번호 순서와 보기 뜻이 반대인가 — "1. 매우 그렇다 … 5. 전혀 그렇지 않다" */
+function reversedNumbers(ls) {
+  const pts = [...ls.map].map(([raw, score]) => [toNum(raw), score]).filter(p => Number.isFinite(p[0]) && p[0] !== null);
+  if (new Set(pts.map(p => p[0])).size === 1) return pts.every(([no, score]) => no !== score && no === ls.set.min + ls.set.max - score);
+  return pts.some(([n1, s1]) => pts.some(([n2, s2]) => n1 < n2 && s1 > s2));
+}
 const YEAR_WORD_RE = /연도|년도/;
 const BIRTH_YEAR_RE = /출생|생년|태어난/;
 const TENURE_YEAR_RE = /시작|가입|입사|등록|활동\s*시작/;
@@ -134,16 +149,34 @@ export function detectColumn(header, values) {
   if (PII_RE.test(h)) return { role: "ignore", pii: true, confidence: 0.9, reason: "개인정보 추정 열 (매칭키로 사용 가능)" };
 
   // '복수응답·모두 선택' 문항은 "1, 3" 같은 숫자 코드라도 척도로 읽지 않는다
-  const tokens = nonBlank.flatMap(v => String(v).split(/,\s*|;\s*|\n/).map(s => s.trim()).filter(Boolean));
+  const tokens = nonBlank.flatMap(v => splitMulti(v));
   const tset = new Set(tokens);
   if (MULTI_RE.test(h) && tset.size <= 30 && (tset.size <= tokens.length * 0.5 || nonBlank.some(v => /,|;|\n/.test(String(v)))) && !matchLabelSet(nonBlank)) {
     return { role: "multi", options: [...tset], delimiter: ",", confidence: 0.85, reason: "복수응답 문항 이름" };
   }
 
+  // '해당 없음'·'-' 같은 칸은 척도인지 가르는 비율에서 빼고, 결측 후보로 알려 준다(많이 섞여도 문항이 분석에서 사라지지 않게)
+  const holes = [...new Set(nonBlank.filter(v => isMissingLabel(v) || isDash(v)).map(v => String(v).trim()))];
+  const body = holes.length ? nonBlank.filter(v => !holes.includes(String(v).trim())) : nonBlank;
+  if (holes.length && body.length >= 3 && body.length >= n * 0.3) {
+    const det = detectScale(h, body);
+    if (det && ["likert", "nps", "numeric"].includes(det.role)) {
+      const codes = [...new Set([...(det.suggestMissing || []), ...holes])];
+      return { ...det, suggestMissing: codes, reason: `${det.reason.replace(/ · 결측 (코드 )?후보.*$/, "")} · 결측 후보 ${codes.join(", ")}` };
+    }
+  }
+  return detectScale(h, nonBlank) || detectWords(h, nonBlank, { tokens, tset, distinct });
+}
+
+/** 숫자·라벨 척도 판별 (아니면 null) */
+function detectScale(h, nonBlank) {
+  const n = nonBlank.length, distinct = new Set(nonBlank.map(v => String(v).trim()));
+  const ls = matchLabelSet(nonBlank);
   // 숫자형
   const numsAll = nonBlank.map(toNum);
   const finite = numsAll.filter(v => v !== null && Number.isFinite(v));
-  if (finite.length / n >= 0.9) {
+  const flipped = !!ls && nonBlank.some(isWorded) && reversedNumbers(ls);
+  if (!flipped && finite.length / n >= 0.9) {
     const ints = finite.every(Number.isInteger);
     const min = Math.min(...finite), max = Math.max(...finite);
     const d = new Set(finite).size;
@@ -155,7 +188,10 @@ export function detectColumn(header, values) {
           reason: `${yearKind === "birth" ? "출생연도" : "활동 시작연도"} 열 이름 · 연도값(${min}~${max})` };
       }
     }
-    if (DEMOG_RE.test(h) && d <= 20) return { role: "demographic", confidence: 0.7, reason: "응답자 특성 열 이름(숫자 코드)" };
+    if (isDemogHeader(h) && d <= 20) return { role: "demographic", confidence: 0.7, reason: "응답자 특성 열 이름(숫자 코드)" };
+    // 보기 뜻이 사전에 없고 의견을 묻는 문항도 아니면 번호를 점수로 쓰지 않는다("1. 초등학교, 2. 중학교")
+    const worded = !ls && nonBlank.filter(isWorded).length / n >= 0.5;
+    if (worded && !NPS_RE.test(h) && !OPINION_RE.test(h) && distinct.size <= 20) return { role: "demographic", confidence: 0.65, reason: `번호가 붙은 범주 ${distinct.size}개 — 점수로 볼 수 있으면 척도 문항으로 바꾸세요` };
     // 결측 코드(99·-1 등)가 소수 섞인 척도 문항: 코드를 빼고 척도 범위를 추정하고 결측 코드 후보로 알려 준다
     const mc = missingCodeCandidates(finite, n);
     if (mc && ints) {
@@ -170,18 +206,18 @@ export function detectColumn(header, values) {
       if (d === 2 && max - min === 1 && (max === 1 || max === 2) && (YESNO_RE.test(h) || (n >= 20 && !OPINION_RE.test(h)))) {
         return { role: "demographic", binary: true, confidence: 0.55, reason: `두 값(${min}·${max})만 있는 문항 — 척도가 아닌 예/아니오형으로 추정` };
       }
-      if (d >= 2 || n < 5) return { role: "likert", scale: inferScale(min, max, finite), confidence: 0.8, reason: `정수 ${min}~${max}` };
+      if (d >= 2 || n < 5) return { role: "likert", scale: inferScale(min, max, finite), confidence: worded ? 0.65 : 0.8, reason: worded ? `번호가 붙은 보기 ${min}~${max} — 번호가 클수록 좋은 뜻인지 확인하세요` : `정수 ${min}~${max}` };
     }
     if (ID_RE.test(h) || (ints && distinct.size === n && n > 10 && max - min + 1 === n)) return { role: "id", confidence: 0.6, reason: "연속 고유 번호" };
-    return { role: "numeric", confidence: 0.6, reason: "연속형 숫자" };
+    // 모두 같은 점수를 준 의견 문항 — 척도 범위는 다른 문항을 보고 정함(adoptConstantItems)
+    return { role: "numeric", confidence: 0.6, reason: "연속형 숫자", ...(ints && d === 1 && min >= 0 && max <= 10 && OPINION_RE.test(h) && !isDemogHeader(h) ? { constant: min } : {}) };
   }
 
   // 텍스트 라벨 척도
-  const ls = matchLabelSet(nonBlank);
   if (ls) {
     const labelMap = Object.fromEntries(ls.map);
     // '잘 모르겠다'·'해당 없음' 등은 점수로 매기지 않고 결측 코드 후보로 알려 줌(지정 전에는 미변환 응답 → 무응답 처리)
-    return { role: "likert", scale: { min: ls.set.min, max: ls.set.max }, labelSetId: ls.set.id, labelMap, labelAmbiguous: ls.ambiguous, ...(ls.missing.length ? { suggestMissing: ls.missing } : {}), confidence: ls.ambiguous ? 0.7 : 0.85, reason: `라벨(${ls.set.name}) ${Math.round(ls.coverage * 100)}% 일치${ls.ambiguous ? " · '보통' 응답 없음(4점/5점 확인 필요)" : ""}${ls.missing.length ? ` · 결측 후보 ${ls.missing.join(", ")}` : ""}` };
+    return { role: "likert", scale: { min: ls.set.min, max: ls.set.max }, labelSetId: ls.set.id, labelMap, labelAmbiguous: ls.ambiguous, ...(ls.missing.length ? { suggestMissing: ls.missing } : {}), confidence: flipped ? 0.65 : ls.ambiguous ? 0.7 : 0.85, reason: `라벨(${ls.set.name}) ${Math.round(ls.coverage * 100)}% 일치${flipped ? " · 번호와 보기 뜻이 반대라 뜻에 맞춰 점수화함" : ""}${ls.ambiguous ? " · '보통' 응답 없음(4점/5점 확인 필요)" : ""}${ls.missing.length ? ` · 결측 후보 ${ls.missing.join(", ")}` : ""}` };
   }
   const lead = nonBlank.map(leadingNumber);
   if (lead.filter(v => v !== null).length / n >= 0.9 && new Set(lead).size <= 11 && !TEXT_RE.test(h)) {
@@ -189,11 +225,29 @@ export function detectColumn(header, values) {
     const labelMap = {};
     nonBlank.forEach((v, i) => { if (lead[i] !== null) labelMap[String(v).trim()] = lead[i]; });
     if (NPS_RE.test(h) && Math.max(...ln) >= 7) return { role: "nps", scale: { min: 0, max: 10 }, labelMap, confidence: 0.75, reason: "번호 붙은 추천의향" };
+    if (!OPINION_RE.test(h) && distinct.size <= 20 && nonBlank.some(v => /[가-힣A-Za-z]{2}/.test(String(v)))) return { role: "demographic", confidence: 0.65, reason: `번호가 붙은 범주 ${distinct.size}개 — 점수로 볼 수 있으면 척도 문항으로 바꾸세요` };
     return { role: "likert", scale: inferScale(Math.min(...ln), Math.max(...ln), ln), labelMap, confidence: 0.75, reason: "번호가 붙은 보기" };
   }
+  return null;
+}
+
+/** 쉼표가 든 답이 통째로 되풀이되고 그 조각이 다른 답에 나타나지 않으면, 쉼표가 들어간 보기 하나를 고른 것("친구, 지인 소개") */
+function isSingleChoice(nonBlank, distinct) {
+  const withComma = [...distinct].filter(v => splitMulti(v).length > 1);
+  if (!withComma.length || nonBlank.filter(v => withComma.includes(String(v).trim())).length < withComma.length * 2) return false;
+  const owner = new Map();
+  for (const v of distinct) for (const t of new Set(splitMulti(v))) { if (owner.has(t)) return false; owner.set(t, v); }
+  return true;
+}
+
+/** 복수응답·범주·주관식 판별 */
+function detectWords(h, nonBlank, { tokens, tset, distinct }) {
+  const n = nonBlank.length;
+  const catLimit = n < 20 ? Math.max(2, Math.ceil(n * 0.6)) : Math.min(20, n * 0.5);
+  if (!TEXT_RE.test(h) && distinct.size >= 2 && distinct.size <= catLimit && isSingleChoice(nonBlank, distinct)) return { role: "demographic", confidence: 0.65, reason: `범주 ${distinct.size}개(쉼표가 들어간 보기)` };
 
   // 복수응답
-  const withDelim = nonBlank.filter(v => /,\s*|;|\n/.test(String(v))).length;
+  const withDelim = nonBlank.filter(v => splitMulti(v).length > 1).length;
   if (withDelim / n >= 0.15 && !TEXT_RE.test(h)) {
     if (tset.size <= 30 && tset.size <= tokens.length * 0.5) {
       return { role: "multi", options: [...tset], delimiter: ",", confidence: 0.7, reason: `구분자 포함 응답 ${Math.round(withDelim / n * 100)}%` };
@@ -201,7 +255,6 @@ export function detectColumn(header, values) {
   }
 
   const avgLen = nonBlank.reduce((s, v) => s + String(v).length, 0) / n;
-  const catLimit = n < 20 ? Math.max(2, Math.ceil(n * 0.6)) : Math.min(20, n * 0.5);
   if (!TEXT_RE.test(h) && distinct.size >= 1 && distinct.size <= catLimit && avgLen <= 20) {
     return { role: "demographic", confidence: DEMOG_RE.test(h) ? 0.9 : 0.7, reason: `범주 ${distinct.size}개` };
   }
@@ -210,6 +263,21 @@ export function detectColumn(header, values) {
   if (n >= 3 && distinct.size > n * 0.6 && !DEMOG_RE.test(h)) return { role: "ignore", confidence: 0.5, reason: "값이 대부분 서로 달라 개인 식별 정보일 수 있음" };
   return { role: distinct.size <= 20 ? "demographic" : "ignore", confidence: 0.4, reason: "판별 불확실" };
 }
+
+/** 응답자 모두가 같은 점수를 준 의견 문항을, 같은 자료의 다른 척도 문항에서 가장 흔한 범위로 되돌린다(전체 만족도 계산에서 빠지지 않게) */
+export function adoptConstantItems(columns) {
+  const counts = new Map();
+  columns.filter(c => c.role === "likert" && c.scale).forEach(c => { const k = `${c.scale.min}-${c.scale.max}`; counts.set(k, (counts.get(k) || 0) + 1); });
+  const common = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (!common) return;
+  const [min, max] = common[0].split("-").map(Number);
+  columns.filter(c => c.constant !== undefined && c.constant >= min && c.constant <= max).forEach(c => {
+    c.role = "likert"; c.scale = { min, max }; c.isOverall = isOverallHeader(c.header);
+    c.reverse = REVERSE_RE.test(c.header);
+    c.detected = { ...c.detected, role: "likert", confidence: 0.65, reason: `모두 ${c.constant}점 · 다른 문항과 같은 ${min}~${max}점 척도로 봄` };
+  });
+}
+export const REVERSE_RE = /역\s*문항|역\s*채점|\(R\)|\[R\]/i;
 
 /** 척도 범위 조화: 같은 시트 척도 문항 중 가장 흔한 범위로 맞춤 (예: 1~4만 관측된 5점 문항) */
 export function harmonizeScales(columns) {

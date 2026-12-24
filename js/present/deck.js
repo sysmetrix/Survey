@@ -1,7 +1,7 @@
 // 발표 슬라이드 구성 (순수 모듈): 분석 결과 → 슬라이드 배열
 // 원칙(데이터 스토리텔링): 슬라이드당 하나의 메시지, 결론을 말하는 제목(행동형 제목), 핵심 수치 1개 강조,
 //   차트는 메시지에 맞는 형태 1개, 근거(n·검정)는 각주·발표자 노트로
-import { levelWord, f1, f2, signed, pText, statParen, isSig, sigP, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
+import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText } from "../report/build-report.js";
@@ -43,18 +43,18 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   });
 
   // 2. 한눈에 보기 (핵심 수치 타일)
-  const stats = [{ label: "응답자", value: String(n), unit: "명", sub: P?.matching ? `사전·사후 매칭 ${P.matchedN}명` : DESIGN_LABELS[A.meta.design] }];
-  if (E?.results.length) stats.push({ label: "성과지표 달성", value: `${E.summary.achieved}/${E.summary.measured}`, unit: "개", sub: "설정한 목표의 달성 요약", tone: "neutral" });
-  if (ALLP) stats.push({ label: "참여 전후 변화", value: signed(ALLP.diff), unit: "점", sub: `${f2(ALLP.mPre)} → ${f2(ALLP.mPost)} · ${pText(ALLP.primary.p)}`, tone: ALLP.primary.p < 0.05 && ALLP.diff > 0 ? "good" : "neutral" });
-  if (Number.isFinite(sat)) stats.push({ label: overall ? "전반적 만족도" : "만족도", value: f1(sat), unit: "점", sub: `100점 환산 · ${levelWord(sat, t)}` });
+  const stats = [{ id: "n", label: "응답자", value: String(n), unit: "명", sub: P?.matching && !P.unpaired ? `사전·사후 매칭 ${P.matchedN}명` : DESIGN_LABELS[A.meta.design] }];
+  if (E?.results.length) stats.push({ id: "kpi", label: "성과지표 달성", value: E.summary.measured ? `${E.summary.achieved}/${E.summary.measured}` : "-", unit: E.summary.measured ? "개" : "", sub: E.summary.measured ? "판정 가능한 지표 기준" : "판정 가능한 지표 없음", tone: "neutral" });
+  if (ALLP) stats.push({ id: "prepost", label: "참여 전후 변화", value: signed(ALLP.diff), unit: "점", sub: `${f2(ALLP.mPre)} → ${f2(ALLP.mPost)} · ${pText(ALLP.primary.p)}`, tone: ALLP.primary.p < 0.05 && ALLP.diff > 0 ? "good" : "neutral" });
+  if (Number.isFinite(sat)) stats.push({ id: "sat", label: overall ? "전반적 만족도" : "만족도", value: f2(sat), unit: "점", sub: `100점 환산 · ${levelWord(sat, t)}` });
   const nps0 = currentNps(A.nps)[0], npsName = nps0 ? npsHeadline(nps0, A.nps) : "";
-  if (nps0) stats.push({ label: npsName, value: signed(nps0.nps, 1), unit: "", sub: `추천 ${f1(nps0.promoters)}% · 비추천 ${f1(nps0.detractors)}%` });
+  if (nps0) stats.push({ id: "nps", label: npsName, value: signed(nps0.nps, 1), unit: "", sub: `추천 ${f1(nps0.promoters)}% · 비추천 ${f1(nps0.detractors)}%` });
   const outlook = overallOutlook(A, E, t);
   const head = [];
-  if (E?.results.length) head.push(`성과지표 ${E.summary.measured}개 중 ${E.summary.achieved}개 달성`);
+  if (E?.summary.measured) head.push(`성과지표 ${E.summary.measured}개 중 ${E.summary.achieved}개 달성`);
   if (ALLP && ALLP.primary.p < 0.05 && ALLP.diff > 0) head.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 향상`);
   if (ALLP && ALLP.primary.p < 0.05 && ALLP.diff < 0) head.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 하락`);
-  if (head.length < 2 && Number.isFinite(sat)) head.push(`만족도 ${f1(sat)}점(${levelWord(sat, t)})`);
+  if (head.length < 2 && Number.isFinite(sat)) head.push(`만족도 ${f2(sat)}점(${levelWord(sat, t)})`);
   add({ id: "summary", type: "stats", section: "한눈에 보기", title: head.slice(0, 2).join(", ") || "조사 결과 요약", stats: stats.slice(0, 5), notes: stats.map(s => `${s.label}: ${s.value}${s.unit} (${s.sub})`) });
 
   // 3. 성과지표
@@ -66,8 +66,8 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
     const withRate = r => `${r.name} ${kpiRateText(r, t)}`;
     add({ id: "kpi",
       type: "chart", section: "성과지표",
-      title: `성과지표 ${s.total}개 중 ${s.achieved}개 달성${s.mostly ? `, ${s.mostly}개 대체로 달성` : ""}`,
-      subtitle: [`종합 평가: ${s.grade}`, Number.isFinite(s.avgRate) && `평균 달성률 ${f1(E.results.some(r => Number.isFinite(r.rate) && r.judgment !== "달성") && s.avgRate < 100 ? Math.min(s.avgRate, 99.9) : s.avgRate)}%`].filter(Boolean).join(" · "),
+      title: s.measured ? `성과지표 ${s.measured}개 중 ${s.achieved}개 달성${s.mostly ? `, ${s.mostly}개 대체로 달성` : ""}` : "목표 달성 여부를 판정할 수 있는 지표가 없습니다",
+      subtitle: [s.measured && `목표 달성 정도: ${s.grade}`, s.total > s.measured && `판정하지 못한 지표 ${s.total - s.measured}개 제외`, Number.isFinite(s.avgRate) && `평균 달성률 ${f1(E.results.some(r => Number.isFinite(r.rate) && r.judgment !== "달성") && s.avgRate < 100 ? Math.min(s.avgRate, 99.9) : s.avgRate)}%`].filter(Boolean).join(" · "),
       chart: measured.length ? { kind: "kpiBullet", data: measured.map(r => ({ label: r.name, rate: shownRate(r, t) })), opts: { mostly: t.kpiMostly, width: 900 } } : null,
       aside: miss.length ? { title: "미달성 지표", items: miss.map(withRate) }
         : undecided.length ? { title: "판정하지 못한 지표", items: undecided.map(withRate).slice(0, 4) }
@@ -78,6 +78,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   }
 
   // 4. 사전·사후 (핵심 수치 + 영역/문항 덤벨)
+  const ppN = P?.unpaired && ALLP ? `비매칭 사전 n=${ALLP.nPre}·사후 n=${ALLP.nPost}` : `매칭 n=${P?.matchedN}`;
   if (ALLP) {
     const sig = ALLP.primary.p < 0.05; // 전체 평균은 단일 검정 — 원래 p
     const doms = P.domains.filter(d => d.id !== "ALL");
@@ -98,20 +99,20 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
         facts: [`${ALLP.primary.name} ${statParen(ALLP.primary)}`, Number.isFinite(ALLP.improvedPct) ? `참여자 ${f1(ALLP.improvedPct)}% 향상` : "", `100점 환산 ${f2(ALLP.score100Pre)} → ${f2(ALLP.score100Post)}`].filter(Boolean),
       },
       chart: { kind: "dumbbell", data: rowsFrom(doms.length >= 2 ? doms : P.items), opts: { ...zoom(rowsFrom(doms.length >= 2 ? doms : P.items)), width: 620, labelWidth: 130 } },
-      notes: [...P.domains.map(d => `${d.name}: ${f2(d.mPre)} → ${f2(d.mPost)} ${statParen(d.primary)}`), P.retrospective ? RETRO_NOTE : "", P.matchedN < t.minN ? `매칭 ${P.matchedN}명으로 표본이 작음` : ""].filter(Boolean),
-      source: `매칭 n=${P.matchedN} · * Holm 보정 p<.05 · 가로축은 값이 있는 구간만 확대`,
+      notes: [...P.domains.map(d => `${d.name}: ${f2(d.mPre)} → ${f2(d.mPost)} ${statParen(d.primary)}`), P.retrospective ? RETRO_NOTE : "", P.unpaired ? "같은 사람을 이어 비교한 것이 아니므로 개인의 변화로 단정할 수 없음" : P.matchedN < t.minN ? `매칭 ${P.matchedN}명으로 표본이 작음` : ""].filter(Boolean),
+      source: `${ppN} · * Holm 보정 p<.05 · 가로축은 값이 있는 구간만 확대`,
     });
     if (doms.length >= 2 && P.items.length >= 2) {
       const up = P.items.filter(i => isSig(i.primary) && i.diff > 0).sort((a, b) => b.diff - a.diff);
       const flat = P.items.filter(i => Number.isFinite(sigP(i.primary)) && !isSig(i.primary)), down = [...outlook.declined].sort((a, b) => a.diff - b.diff);
       add({ id: "prepost-items",
         type: "chart", section: "성과 변화",
-        title: down.length > up.length ? `${q(short(down[0].label, 20))} 문항이 가장 크게 떨어졌습니다(${signed(down[0].diff)}점)` : up.length ? `${q(short(up[0].label, 20))} 문항이 가장 크게 올랐습니다(${signed(up[0].diff)}점)` : "문항별 변화가 크지 않습니다",
+        title: down.length > up.length ? `${q(short(down[0].label, 20))} 문항이 가장 크게 떨어졌습니다(${signed(down[0].diff)}점)` : up.length ? `${q(short(up[0].label, 20))} 문항이 가장 크게 올랐습니다(${signed(up[0].diff)}점)` : flat.length ? "유의한 변화가 확인된 문항이 없습니다" : "문항별 변화를 검정할 수 없습니다",
         subtitle: up.length === P.items.length ? "모든 문항에서 유의한 향상" : down.length === P.items.length ? "모든 문항에서 유의한 하락"
           : [P.items.length > up.length + down.length + flat.length && "검정할 수 없는 문항 있음", up.length && down.length && `유의한 향상 ${up.length}개`, down.length && `유의한 하락 ${down.length}개`, flat.length && `변화가 유의하지 않은 문항 ${flat.length}개`].filter(Boolean).join(" · "),
         chart: { kind: "dumbbell", data: rowsFrom(P.items.slice(0, 10)), opts: { ...zoom(rowsFrom(P.items.slice(0, 10))), width: 900, labelWidth: 280 } },
         notes: P.items.map(i => `${i.label}: ${f2(i.mPre)} → ${f2(i.mPost)} ${statParen(i.primary)}`),
-        source: `매칭 n=${P.matchedN} · * Holm 보정 p<.05 · 가로축은 값이 있는 구간만 확대`,
+        source: `${ppN} · * Holm 보정 p<.05 · 가로축은 값이 있는 구간만 확대`,
       });
     }
   }
@@ -121,7 +122,8 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
     const hi = detail[0], lo = detail.at(-1);
     add({ id: "ranking",
       type: "chart", section: "만족도",
-      title: `${q(short(hi.label, 16))} ${f2(hi.score100)}점으로 가장 높고, ${q(short(lo.label, 16))} ${f2(lo.score100)}점으로 가장 낮습니다`,
+      title: f2(hi.score100) === f2(lo.score100) ? `세부 문항 ${detail.length}개의 점수가 모두 ${f2(hi.score100)}점으로 같습니다`
+        : `${topNames(detail, i => f2(i.score100), i => q(short(i.label, 16)))} ${f2(hi.score100)}점으로 가장 높고, ${topNames([...detail].reverse(), i => f2(i.score100), i => q(short(i.label, 16)))} ${f2(lo.score100)}점으로 가장 낮습니다`,
       subtitle: tot && Number.isFinite(tot.score100) ? `세부 문항 평균 ${f2(tot.score100)}점(100점 환산, ${levelWord(tot.score100, t)})` : "",
       chart: { kind: "hbar", data: detail.slice(0, 12).map(i => ({ label: i.label, value: i.score100 })), opts: { max: 100, refValue: tot?.score100 ?? null, refLabel: "평균", unit: "점", width: 900, labelWidth: 280, valueFmt: f2 } },
       notes: detail.map(i => `${i.label}: ${f2(i.mean)}점(100점 ${f2(i.score100)}, 긍정 ${f1(i.top2)}%, 부정 ${f1(i.bottom2)}%)`),
@@ -162,10 +164,10 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
 
   // 8. 중요도–만족도
   if (A.ipa) {
-    const focus = A.ipa.points.filter(p => p.quadrant === "집중 개선");
+    const focus = A.ipa.points.filter(p => p.quadrant === "집중 개선"), hold = A.ipa.points.some(p => p.quadrant === "판단 보류");
     add({ id: "ipa",
       type: "chart", section: "개선 우선순위",
-      title: focus.length ? `우선 개선 대상은 ${focus.slice(0, 2).map(p => q(short(p.label, 14))).join(", ")}입니다` : "중요한 항목의 만족도가 모두 평균 이상입니다",
+      title: focus.length ? `우선 개선 대상은 ${focus.slice(0, 2).map(p => q(short(p.label, 14))).join(", ")}입니다` : hold ? "우선 개선할 항목이 뚜렷하게 드러나지 않습니다" : "중요한 항목의 만족도가 모두 평균 이상입니다",
       subtitle: "중요도(전반 만족도와의 관련성)는 높은데 만족도가 낮은 항목 = 집중 개선",
       chart: { kind: "ipaScatter", data: A.ipa.points, opts: { meanI: A.ipa.meanImportance, meanP: A.ipa.meanPerformance, width: 900, height: 470 } },
       notes: A.ipa.points.map(p => `${p.label}: ${p.quadrant} (만족도 ${f1(p.performance)}, 중요도 ${p.importance.toFixed(2)})`),
@@ -200,7 +202,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
     const topTheme = themes[0];
     add({ id: "voice",
       type: "voice", section: "참여자 목소리",
-      title: topTheme ? `개선 의견은 ${q(topTheme.name)} 관련이 가장 많습니다(${topTheme.negative}건)` : `긍정 의견이 ${positiveTx.types.positive}건 모였습니다`,
+      title: topTheme ? themes[1]?.negative === topTheme.negative ? `개선 의견은 ${q(topTheme.name)}, ${q(themes[1].name)} 관련이 많습니다(각 ${topTheme.negative}건)` : `개선 의견은 ${q(topTheme.name)} 관련이 가장 많습니다(${topTheme.negative}건)` : `긍정 의견이 ${positiveTx.types.positive}건 모였습니다`,
       subtitle: `${q(improveTx.label)} 응답 ${improveTx.nSubstantive}건 자동 분류`,
       chart: themes.length ? { kind: "hbar", data: themes.map(th => ({ label: th.name, value: th.negative })), opts: { width: 560, labelWidth: 150, unit: "건", valueFmt: v => String(Math.round(v)) } } : null,
       quotes: { positive: positiveTx.quotes.positive.slice(0, 2), improve: improveTx.quotes.improve.slice(0, 2) },
@@ -213,12 +215,20 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   const good = [], improve = [], next = [];
   if (E) E.results.filter(r => r.judgment === "달성").slice(0, 2).forEach(r => good.push(`${r.name} 목표 달성(${kpiRateText(r, t)})`));
   if (ALLP && ALLP.primary.p < 0.05 && ALLP.diff > 0) good.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 향상(${ALLP.primary.effectLabel})`);
+  else if (P) {
+    const up = P.items.filter(i => isSig(i.primary) && i.diff > 0).sort((a, b) => b.diff - a.diff);
+    if (up.length) good.push(`${short(up[0].label, 18)} ${signed(up[0].diff)}점 향상${up.length > 1 ? ` 등 ${up.length}개 문항` : ""}`);
+  }
   detail.filter(i => i.score100 >= t.level[1]).slice(0, 2).forEach(i => good.push(`${short(i.label, 20)} ${f2(i.score100)}점`));
   if (E) E.results.filter(r => r.judgment === "미달성").slice(0, 2).forEach(r => { improve.push(`${r.name} 미달성(${kpiRateText(r, t)})`); next.push(`${r.name}: 원인 검토·운영 방식 보완`); });
   if (outlook.satLow) { improve.push(`${overall ? "전반적 만족도" : "만족도"} ${f2(sat)}점(${levelWord(sat, t)})`); next.push("불만족 원인 확인·운영 전반 점검"); }
   if (outlook.declined.length) { const d = [...outlook.declined].sort((a, b) => a.diff - b.diff)[0]; improve.push(`${short(d.label, 18)} ${signed(d.diff)}점 하락${outlook.declined.length > 1 ? ` 등 ${outlook.declined.length}개 문항` : ""}`); next.push("점수가 떨어진 문항의 원인 점검"); }
   else if (outlook.allDeclined) { improve.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 하락`); next.push("점수가 떨어진 원인 점검"); }
+  if (outlook.droppedNoTest.length) { const d = [...outlook.droppedNoTest].sort((a, b) => a.diff - b.diff)[0]; improve.push(`${short(d.label, 18)} ${signed(d.diff)}점 하락(검정 불가)`); next.push("점수가 떨어진 문항의 원인 점검"); }
+  const focusKeys = new Set((A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").slice(0, 2).map(p => p.key));
+  const lows = detail.filter(i => i.score100 < t.level[2] && !focusKeys.has(i.key)).reverse();
   (A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").slice(0, 2).forEach(p => { improve.push(`${short(p.label, 20)} 만족도 ${f2(p.performance)}점`); next.push(`${short(p.label, 20)} 개선 과제 수립`); });
+  if (lows.length) { improve.push(`${short(lows[0].label, 20)} ${f2(lows[0].score100)}점${lows.length > 1 ? ` 등 낮은 문항 ${lows.length}개` : ""}`); next.push("점수가 낮은 문항의 세부 원인 점검"); }
   texts.forEach(tx => tx.themes.filter(th => th.negative >= 3).slice(0, 1).forEach(th => improve.push(`주관식 ${th.name} 개선 요구 ${th.negative}건`)));
   if (P) P.items.filter(i => Number.isFinite(sigP(i.primary)) && !isSig(i.primary)).slice(0, 1).forEach(i => next.push(`${short(i.label, 18)} 관련 활동 보강`));
   if (E) next.push("차년도 성과지표 목표(안) 검토");
@@ -229,7 +239,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
       columns: [
         { title: "잘된 점", tone: "good", items: good.slice(0, 4) },
         { title: "개선할 점", tone: "critical", items: improve.slice(0, 4) },
-        { title: "다음 단계", tone: "neutral", items: (next.length ? next : [outlook.good ? "현행 운영 유지 및 우수 요소 확산" : "개별 의견을 살펴 보완할 점 검토"]).slice(0, 4) },
+        { title: "다음 단계", tone: "neutral", items: (next.length ? [...new Set(next)] : [outlook.good ? "현행 운영 유지 및 우수 요소 확산" : "개별 의견을 살펴 보완할 점 검토"]).slice(0, 4) },
       ],
       notes: ["보고서 Ⅷ장(종합 평가 및 개선 방안)과 같은 근거"],
     });

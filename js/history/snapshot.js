@@ -2,7 +2,7 @@
 // 원자료(응답 데이터)는 포함하지 않는다. 편집 가능한 설정만 담아 되돌리기·버전 비교·복원에 사용.
 import { ROLES } from "../model/detect.js";
 
-export const SETTINGS_KEYS = ["orgName", "author", "reportTitle", "date", "thresholds", "scoreBasis", "fontPreset", "fontBody", "fontHeading", "baseSize", "lineSpacing"];
+export const SETTINGS_KEYS = ["orgName", "author", "reportTitle", "date", "thresholds", "scoreBasis", "fontPreset", "fontBody", "fontHeading", "baseSize", "lineSpacing", "headerBlock"];
 
 /** 상태 → 편집 가능한 값만 복제 */
 export function captureEditable(state) {
@@ -141,7 +141,7 @@ export function diffEditable(older, newer) {
   if (!same(a.deckOrder, b.deckOrder)) add("발표 슬라이드", "순서 변경");
 
   const sa = a.settings || {}, sb = b.settings || {};
-  const SET_LABEL = { orgName: "기관·부서명", author: "담당자명", reportTitle: "보고서 제목", date: "작성일", thresholds: "판정 기준", scoreBasis: "100점 환산 기준", fontPreset: "글꼴", fontBody: "본문 글꼴", fontHeading: "제목 글꼴", baseSize: "글자 크기", lineSpacing: "줄 간격" };
+  const SET_LABEL = { orgName: "기관·부서명", author: "담당자명", reportTitle: "보고서 제목", date: "작성일", thresholds: "판정 기준", scoreBasis: "100점 환산 기준", fontPreset: "글꼴", fontBody: "본문 글꼴", fontHeading: "제목 글꼴", baseSize: "글자 크기", lineSpacing: "줄 간격", headerBlock: "붙임 제목 상자" };
   const setChanged = SETTINGS_KEYS.filter(k => !same(sa[k], sb[k]));
   if (setChanged.length) add("보고서 설정", `${setChanged.map(k => SET_LABEL[k]).join(", ")} 변경`);
   return out;
@@ -150,7 +150,8 @@ export function diffEditable(older, newer) {
 export const diffCount = groups => groups.reduce((s, g) => s + g.items.length, 0);
 
 /**
- * 보관 규칙: 고정(pin)·직접 저장한 버전은 유지, 자동 저장은 최근 maxAuto 개와 maxAgeDays 이내만 유지, 가장 최근 버전은 항상 유지
+ * 보관 규칙: 고정(pin)·직접 저장한 버전은 유지, 자동 저장은 최근 maxAuto 개와 maxAgeDays 이내만 유지, 가장 최근 버전은 항상 유지.
+ * 지금 작업의 원자료가 든 최신 기록도 유지한다(오래된 '파일 불러옴' 기록 한 곳에만 원자료가 있으면 이어서 열 수 없게 되므로)
  * @param {{id:string, kind:string, createdAt:number, pinned?:boolean}[]} snaps  한 프로젝트의 스냅샷
  * @returns {string[]} 삭제할 id
  */
@@ -160,12 +161,22 @@ export function planRetention(snaps, { maxAuto = 30, maxAgeDays = 90, now = Date
   autos.slice(maxAuto).forEach(s => remove.add(s.id));
   const cutoff = now - maxAgeDays * 86400000;
   snaps.filter(s => !s.pinned && s.kind !== "manual" && s.createdAt < cutoff).forEach(s => remove.add(s.id));
-  const newest = [...snaps].sort((x, y) => y.createdAt - x.createdAt)[0];
-  if (newest) remove.delete(newest.id);
+  const sorted = [...snaps].sort((x, y) => y.createdAt - x.createdAt), newest = sorted[0];
+  if (newest) {
+    remove.delete(newest.id);
+    const data = rawDataFor(newest, sorted);
+    if (data) remove.delete(data.id);
+  }
   return [...remove];
 }
 
+const fileOf = s => s?.summary?.fileName || "";
+/** 두 기록이 같은 응답 자료의 것인가. 자료 해시가 없는 예전 기록은 파일 이름으로 판단한다 */
+export const sameRawData = (a, b) => (a?.dataHash && b?.dataHash ? a.dataHash === b.dataHash : !!fileOf(a) && fileOf(a) === fileOf(b));
+/** 이 기록의 설정과 짝이 맞는 원자료를 가진 기록(비밀번호가 필요 없는 것, 최신 것 순). 열 구성만 같은 다른 자료는 쓰지 않는다 */
+export const rawDataFor = (snap, snaps) => (snaps.filter(s => s.dataEnc && (s.id === snap.id || sameRawData(snap, s))).sort((x, y) => (y.dataEnc.v === 2) - (x.dataEnc.v === 2) || y.createdAt - x.createdAt)[0] || null);
+
 /** 새로 저장한 기록과 원자료가 똑같아 원자료 사본을 덜어낼 수 있는 이전 기록(파일 불러옴·고정 안 함만) */
-export const duplicateData = (snaps, fresh) => (fresh.dataHash && fresh.dataEnc ? snaps.filter(s => s.id !== fresh.id && s.kind === "load" && !s.pinned && s.dataEnc && s.dataHash === fresh.dataHash) : []);
+export const duplicateData = (snaps, fresh) => (fresh.dataHash && fresh.dataEnc && fresh.dataEnc.v !== 1 ? snaps.filter(s => s.id !== fresh.id && s.kind === "load" && !s.pinned && s.dataEnc && s.dataHash === fresh.dataHash) : []);
 
 export const KIND_LABEL = { auto: "자동 저장", manual: "직접 저장", load: "파일 불러옴", export: "한글 파일 내보냄", restore: "복원 직전", v4: "이전 버전(v4) 기록" };
