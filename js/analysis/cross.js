@@ -8,6 +8,7 @@ import { chiSquare, crosstab } from "../stats/categorical.js";
 import { holm, benjaminiHochberg } from "../stats/adjust.js";
 import { dLabel, etaLabel, vLabel } from "../stats/effectsize.js";
 import { DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
+import { MIN_SHOWN_N } from "../narrative/small-groups.js";
 import { compositeScores, naturalOrder, score100 } from "./items.js";
 
 /**
@@ -56,7 +57,7 @@ export function compareGroups(groupVals, groupNames, { minN = 2, smallN = DEFAUL
  * @param domainsRes domainStats 결과
  */
 export function crossAnalysis(survey, items, domainsRes, opts = {}) {
-  const { maxGroups = 12, minGroupN = 2, scoreBasis = "exact" } = opts;
+  const { maxGroups = 12, minGroupN = MIN_SHOWN_N, scoreBasis = "exact" } = opts;
   // 집단 비교(사후검정 등)는 계산이 무겁고 100점 환산 기준과 무관하므로, 입력이 같으면 결과를 재사용하고 환산 점수만 새로 계산한다
   const key = JSON.stringify([maxGroups, minGroupN, domainsRes?.total?.keys ?? null,
     survey.demographics.map(c => [c.key, c.label, survey.values(c.key)]),
@@ -77,7 +78,7 @@ export function crossAnalysis(survey, items, domainsRes, opts = {}) {
 
 /** 응답자 특성 × 연속형 수치 문항 비교. 원점수 평균을 그대로 사용하며 100점 환산은 하지 않는다. */
 export function numericCrossAnalysis(survey, numerics, opts = {}) {
-  const { maxGroups = 12, minGroupN = 2 } = opts;
+  const { maxGroups = 12, minGroupN = MIN_SHOWN_N } = opts;
   const key = JSON.stringify([maxGroups, minGroupN,
     survey.demographics.map(c => [c.key, c.label, survey.values(c.key)]),
     numerics.map(it => [it.key, it.label, survey.values(it.key)])]);
@@ -108,7 +109,7 @@ function computeCross(survey, items, domainsRes, { maxGroups, minGroupN }) {
     let total = null;
     if (totalComp) {
       const cmp = compareGroups(groupsOf(totalComp.map(x => (x === null ? null : x * 100))), names, { minN: minGroupN });
-      total = { key: "ALL", label: "전체 만족도(100점)", ...cmp };
+      total = { key: "ALL", label: "문항 평균(100점)", ...cmp };
     }
     const ps = rows.map(r => r.test?.p ?? NaN);
     const adj = holm(ps), adjBH = benjaminiHochberg(ps);

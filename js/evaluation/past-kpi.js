@@ -67,7 +67,7 @@ export function kpiValues(A, codebook, kpis = [], unfit = new Set()) {
   const chosen = kpis.filter(k => k.metric === "optionRate").map(k => cleanOptions(k.options)).filter(x => x.length);
   cols.filter(c => ["single", "multi"].includes(c.role)).forEach(c => {
     const names = (choiceOf(A, c.key)?.options || []).filter(o => !o.other).map(o => o.option).slice(0, 15);
-    const sets = names.length <= 5 ? Array.from({ length: 2 ** names.length - 1 }, (_, i) => names.filter((_, k) => (i + 1) >> k & 1)) : names.map(x => [x]);
+    const sets = names.length <= 7 ? Array.from({ length: 2 ** names.length - 1 }, (_, i) => names.filter((_, k) => (i + 1) >> k & 1)) : names.map(x => [x]);
     [...sets, ...chosen].forEach(options => add({ metric: "optionRate", targetRef: `@item:${c.key}`, options }));
   });
   kpis.filter(k => !String(k.targetRef || "").startsWith("@")).forEach(add);   // 여러 문항을 쉼표로 묶은 지표

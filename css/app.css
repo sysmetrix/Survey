@@ -579,7 +579,18 @@ details.admin-raw[open] > summary { margin-bottom: 8px; }
 .tbl.kpi tr:hover td.k-name, .tbl.kpi tr:hover td.k-judge { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
 @media (max-width: 760px) { .tbl.kpi .k-name { position: static; } }
 .tblwrap:has(> .tbl.kpi) { scroll-padding-inline: 200px 100px; } /* Tab 으로 옮긴 칸이 고정 열 뒤에 숨지 않게 */
-@media (max-width: 760px) { .tblwrap:has(> .tbl.kpi) { scroll-padding-inline: 0 100px; } }
+/* 좁은 화면: 지표 하나를 카드 하나로 쌓는다 — 가로로 밀지 않아도 목표·실적·판정이 모두 보인다 */
+@media (max-width: 760px) {
+  .kpi-wrap { overflow: visible; }
+  .tbl.kpi { min-width: 0; display: block; } .tbl.kpi thead { display: none; } .tbl.kpi tbody { display: grid; gap: 12px; }
+  .tbl.kpi tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px; }
+  .tbl.kpi td { display: block; min-width: 0; border: 0; padding: 6px; text-align: left; } .tbl.kpi td .in { width: 100%; }
+  .tbl.kpi td.k-name, .tbl.kpi td.k-metric { grid-column: 1 / -1; } .tbl.kpi td.k-stage, .tbl.kpi td.k-unit { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .tbl.kpi td.k-stage > .in + .in, .tbl.kpi td.k-unit > .in + .in { margin-top: 0; }
+  .column-editor { scroll-margin-top: 112px; } .tbl.kpi td.k-judge { position: static; box-shadow: none; }
+  .tbl.kpi td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--text-3); margin-bottom: 3px; }
+}
+.rt-side-jump { display: none; } @media (max-width: 960px) { .rt-side-jump { display: inline-flex; } }
+.review-box { margin: 10px 14px 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: 13px; } .review-box ul { margin: 0; padding-left: 18px; } .review-box p { margin: 4px 0 0; } .review-box .row { margin-top: 8px; }
 .tbl.corr td { font-size: 11.5px; min-width: 46px; font-variant-numeric: tabular-nums; }
 .labelrow > td { background: var(--surface-2) !important; }
 .labelpanel { padding: 8px 4px 12px; display: flex; flex-direction: column; gap: 10px; }

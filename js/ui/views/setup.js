@@ -50,10 +50,47 @@ function textResponses(col) {
 function missingField(c) {
   return `<label class="field">결측 코드 <span class="small muted">(선택)</span><input class="in" value="${esc((c.missingCodes || []).join(", "))}" placeholder="예: 99, -1" data-change="col" data-key="${esc(c.key)}" data-field="missingCodes" aria-label="${esc(c.label)} 결측 코드(쉼표로 구분)"></label>`;
 }
+/** 확인이 필요한 이유(없으면 빈 목록). '맞습니다'를 누르거나 직접 고치면 판별에 대한 확인은 끝난 것으로 본다 */
+function reviewReasons(c) {
+  const out = [], d = c.detected || {}, nUnm = ["likert", "nps"].includes(c.role) ? unmappedValues(c, rawColumn(state.dataset, c)).reduce((s, u) => s + u.n, 0) : 0;
+  if (!c.checked) {
+    if ((d.confidence ?? 1) < .7 && !c.labelAmbiguous) out.push(`‘${ROLES[d.role] || d.role}’(으)로 읽었지만 확실하지 않습니다 — ${d.reason}`);
+    if (c.labelAmbiguous) out.push("‘보통’ 답이 없어 4점 척도인지 5점 척도인지 알 수 없습니다. 설문지의 보기가 4개면 척도 범위의 큰 쪽을 4로 바꾸세요");
+    if (c.pii) out.push("개인정보로 보이는 열입니다");
+    if (c.role === "likert" && d.direction === "negative") out.push(c.reverse ? "부정적으로 묻는 문항으로 보여, 점수가 높을수록 좋은 뜻이 되게 뒤집었습니다" : "부정적으로 묻는 문항으로 보이지만 뒤집지 않았습니다");
+    if (c.role === "likert" && d.direction === "best-first") out.push(c.reverse ? "제목에 1점이 가장 좋은 답이라고 적혀 있어 점수를 뒤집었습니다" : "제목에 1점이 가장 좋은 답이라고 적혀 있지만 뒤집지 않았습니다");
+    if (c.role === "likert" && d.direction === "conflict") out.push("부정적으로 묻는 말인데 다른 문항과 점수가 같이 오르내립니다. 이미 뒤집어 둔 점수인지 확인하세요");
+  }
+  if (nUnm) out.push(`점수로 바뀌지 않은 답이 ${nUnm}건 있습니다. ‘보기 점수 설정’에서 점수를 정하세요`);
+  if (pendingMissing(c).length) out.push(`무응답을 뜻하는 값으로 보이는 답이 있습니다: ${pendingMissing(c).join(", ")}`);
+  return out;
+}
+/** 보기 문구가 있는 문항이 어떤 점수로 계산되는지 한 줄로: "매우 만족 = 5점 … 매우 불만족 = 1점" */
+function directionLine(c) {
+  if (c.role !== "likert" || !c.scale) return "";
+  const list = Object.entries(c.labelMap || {}).filter(([, v]) => v >= c.scale.min && v <= c.scale.max).map(([k, v]) => [k, c.reverse ? c.scale.min + c.scale.max - v : v]).sort((a, b) => b[1] - a[1]);
+  if (list.length >= 2) return `‘${list[0][0]}’ = ${list[0][1]}점, ‘${list.at(-1)[0]}’ = ${list.at(-1)[1]}점으로 계산합니다.`;
+  return c.reverse ? `파일의 ${c.scale.min}점을 ${c.scale.max}점으로, ${c.scale.max}점을 ${c.scale.min}점으로 바꿔 계산합니다.` : "";
+}
+function reviewBox(c) {
+  const reasons = reviewReasons(c), line = directionLine(c), can = !c.checked && ((c.detected?.confidence ?? 1) < .7 || c.labelAmbiguous || c.pii || c.detected?.direction);
+  if (!reasons.length && !line) return "";
+  return `<div class="review-box${reasons.length ? " on" : ""}">${reasons.length ? `<ul>${reasons.map(x => `<li>${esc(x)}.</li>`).join("")}</ul>` : ""}${line ? `<p class="small">${esc(line)}</p>` : ""}${can ? `<div class="row gap wrap"><button class="btn sm" data-act="col-ok" data-key="${esc(c.key)}">${icon("check", 14)}맞습니다</button>${c.role === "likert" && c.detected?.direction ? `<button class="btn sm ghost" data-act="col-flip" data-key="${esc(c.key)}">${c.reverse ? "뒤집지 않기" : "점수 뒤집기"}</button>` : ""}</div>` : ""}</div>`;
+}
 /** 자동 판별이 찾았지만 아직 결측 코드로 지정하지 않은 후보 */
 const pendingMissing = c => ["likert", "nps", "numeric"].includes(c.role) ? (c.missingSuggest || []).filter(s => !(c.missingCodes || []).map(String).includes(String(s))) : [];
 /** 결측 코드 목록 정리: 앞뒤 공백 제거·빈 값 제거·중복 제거, 문자열로 저장 */
 const cleanMissingCodes = list => [...new Set(list.map(s => String(s).trim()).filter(Boolean))];
+
+/** 척도 범위를 5점 → 4점처럼 바꾸면 보기 점수도 같은 계열의 그 단계로 다시 정한다(안 그러면 '매우 그렇다=5'가 범위 밖이 되어 빠진다). 바꾼 보기 수를 돌려준다 */
+function remapLabels(c) {
+  const old = LABEL_SETS.find(s => s.id === c.labelSetId), next = old && LABEL_SETS.find(s => s.family === old.family && s.min === c.scale.min && s.max === c.scale.max);
+  if (!next || next === old) return 0;
+  const texts = Object.keys(c.labelMap || {}), m = mapWithSet(texts, next);
+  if (m.size < texts.length) return 0;
+  c.labelMap = Object.fromEntries(m); c.labelSetId = next.id; c.labelAmbiguous = false;
+  return m.size;
+}
 
 function labelPanel(c, unm) {
   const counts = textResponses(c);
@@ -235,11 +272,13 @@ export function render() {
   const missCands = cb.columns.map(c => ({ c, codes: pendingMissing(c) })).filter(x => x.codes.length);
   const missingWarn = missCands.length ? `<li>${levelBadge("warn")} 결측 코드 후보가 있는 문항 ${missCands.length}개: ${missCands.slice(0, 4).map(x => `${esc(x.c.label)}(${x.codes.map(esc).join(", ")})`).join(", ")}${missCands.length > 4 ? " 등" : ""} — 열 설정의 <b>결측 코드</b>에 지정하세요(지정 전에는 점수로 바뀌지 않은 응답으로 보고 무응답 처리). <button class="btn sm" data-act="missing-apply-suggest">결측 코드로 지정</button></li>` : "";
   const choiceWarn = r.choiceHints.length ? `<li>${levelBadge("info")} 보기에서 고르는 문항으로 보이는 문항 ${r.choiceHints.length}개: ${r.choiceHints.slice(0, 4).map(x => `${esc(x.label)}(${ROLES[x.from]} → ${ROLES[x.role]})`).join(", ")}${r.choiceHints.length > 4 ? " 등" : ""} — 바꾸면 의견 분류나 대상별 비교 대신 보기별 비율을 싣습니다. <button class="btn sm" data-act="choice-apply">이 역할로 바꾸기</button></li>` : "";
+  const merged = cb.columns.filter(c => ["demographic", "single"].includes(c.role) && c.valueLabels && Object.keys(c.valueLabels).length);
+  const mergedNote = merged.length ? `<li>${levelBadge("info")} 표기만 다른 같은 답을 합쳐 셌습니다: ${merged.slice(0, 4).map(c => `${esc(c.label)}(${Object.entries(c.valueLabels).slice(0, 3).map(([a, b]) => `${esc(a)}→${esc(b)}`).join(", ")}${Object.keys(c.valueLabels).length > 3 ? " 등" : ""})`).join(", ")}${merged.length > 4 ? " 등" : ""}. <button class="btn sm" data-act="answers-split">따로 세기</button></li>` : "";
   const folds = cb.responseSheets.flatMap(i => state.dataset.sheets[i]?.folded || []);
   const foldNote = folds.length ? `<li>${levelBadge("info")} 보기마다 열이 나뉜 복수응답 ${folds.length}개를 한 문항으로 모았습니다: ${folds.slice(0, 4).map(x => `${esc(x.header)}(열 ${x.n}개)`).join(", ")}${folds.length > 4 ? " 등" : ""}. 보기를 하나도 고르지 않은 응답자는 무응답으로 봅니다.</li>` : "";
   const reviewCache = new Map(); // 한 번 그릴 때 문항마다 열 전체를 여러 번 훑지 않도록
   const needsReview = c => { if (!reviewCache.has(c.key)) reviewCache.set(c.key, checkReview(c)); return reviewCache.get(c.key); };
-  const checkReview = c => (c.detected?.confidence ?? 1) < .7 || c.labelAmbiguous || c.pii || pendingMissing(c).length > 0 || (["likert", "nps"].includes(c.role) && unmappedValues(c, rawColumn(state.dataset, c)).length > 0);
+  const checkReview = c => reviewReasons(c).length > 0;
   const filters = [["all", "전체"], ["review", "확인 필요"], ["scale", "척도·NPS"], ["profile", "응답자 특성"], ["other", "기타"]];
   const matchesColumn = c => columnFilter === "all"
     || (columnFilter === "review" && needsReview(c))
@@ -295,7 +334,7 @@ export function render() {
     const yScheme = yearKind ? (c.yearScheme ?? DEFAULT_YEAR_SCHEME[yearKind]) : null;
     const yName = yearKind ? YEAR_SCHEMES[yearKind].find(s => s.id === yScheme)?.name : "";
     const popOn = c.role === "demographic" && isFeatureOn("respondentRepresentativeness");
-    return `<div class="column-workspace"><aside class="column-node-list"><div class="column-filter-list" role="group" aria-label="문항 상태 필터">${filters.map(([id, label]) => `<button class="column-filter${columnFilter === id ? " on" : ""}" data-act="column-filter" data-filter="${id}" aria-pressed="${columnFilter === id}">${label}<b>${filterCount(id)}</b></button>`).join("")}</div><div class="column-nodes">${visibleColumns.map((col, i) => `<button class="column-node ${nodeState(col)}${c.key === col.key ? " on" : ""}" data-act="column-select" data-key="${esc(col.key)}" aria-pressed="${c.key === col.key}"><span class="column-node-index">${col.index + 1}</span><span class="column-node-copy"><strong>${esc(col.label || col.header)}</strong><small>${esc(ROLES[col.role] || col.role)} · ${esc(sampleValues(col) || "응답 예 없음")}</small></span><span class="badge ${nodeState(col) === "review" ? "warn" : nodeState(col) === "ready" ? "ok" : "muted"}">${nodeBadge(col)}</span></button>`).join("") || `<div class="empty-inline"><div><b>해당 문항이 없습니다</b><p class="small muted">다른 필터를 선택해 주세요.</p></div></div>`}</div></aside><section class="column-editor" aria-label="선택 문항 설정"><header class="column-editor-head"><div><span class="column-editor-index">${c.index + 1}번 열 · ${esc(c.header)}</span><h3>${esc(c.label || c.header)}</h3></div><div class="row gap"><span class="badge ${nodeState(c) === "review" ? "warn" : "info"}">${esc(ROLES[c.role] || c.role)}</span>${colEdited(cb, c) ? `<button class="icon-btn sm" data-act="col-reset" data-key="${esc(c.key)}" title="자동 판별로 되돌리기" aria-label="${esc(c.label)} 자동 판별로 되돌리기">${icon("undo", 14)}</button>` : ""}</div></header><div class="column-node-flow"><span>원본 열</span>${icon("right", 14)}<b>${esc(ROLES[c.role] || c.role)}</b>${numeric ? `${icon("right", 14)}<span>${c.scale?.min ?? "?"}~${c.scale?.max ?? "?"}점</span>` : ""}${c.domain ? `${icon("right", 14)}<span>${esc(domainName(c.domain))}</span>` : ""}${c.time ? `<span class="badge info">${c.time === "pre" ? "사전" : "사후"}</span>` : ""}</div><div class="column-edit-grid"><label class="field">표시 이름<input class="in" value="${esc(c.label)}" data-change="col" data-key="${esc(c.key)}" data-field="label" aria-label="${esc(c.header)} 표시 이름"></label><label class="field">분석 역할<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="role" aria-label="${esc(c.label)} 역할">${Object.entries(ROLES).map(([key, value]) => option(key, value, c.role === key)).join("")}</select></label>${numeric ? `<label class="field">척도 범위<span class="inline-inputs"><input class="in num" type="number" value="${c.scale?.min ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="min" aria-label="${esc(c.label)} 척도 최솟값"><i>~</i><input class="in num" type="number" value="${c.scale?.max ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="max" aria-label="${esc(c.label)} 척도 최댓값"></span></label><label class="field">측정 시점<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="time" aria-label="${esc(c.label)} 시점">${option("", "시점 없음", !c.time)}${option("pre", "사전", c.time === "pre")}${option("post", "사후", c.time === "post")}</select></label>${missingField(c)}` : ""}${c.role === "likert" ? `<label class="field">분석 영역<input class="in" list="domainList" value="${esc(domainName(c.domain))}" placeholder="영역 없음" data-change="col" data-key="${esc(c.key)}" data-field="domain" aria-label="${esc(c.label)} 영역"></label><label class="node-switch"><input type="checkbox" ${c.reverse ? "checked" : ""} data-change="col" data-key="${esc(c.key)}" data-field="reverse"><span><b>역문항</b><small>점수 방향을 반대로 계산</small></span></label>${c.time !== "pre" ? `<label class="node-switch"><input type="checkbox" ${c.isOverall ? "checked" : ""} data-change="col" data-key="${esc(c.key)}" data-field="isOverall"><span><b>전반 만족</b><small>대표 만족도 문항으로 사용</small></span></label>` : ""}` : ""}</div><div class="column-actions">${scaled ? `<button class="btn sm ${unm.length ? "primary" : ""}" data-act="toggle-labels" data-key="${esc(c.key)}">${icon("edit", 15)}보기 점수 설정${unm.length ? ` <span class="badge bad">${unm.reduce((sum, item) => sum + item.n, 0)}건 확인</span>` : ""}</button>` : ""}${yearKind ? `<button class="btn sm" data-act="toggle-yearbucket" data-key="${esc(c.key)}">${icon("grid", 15)}연도 구간${yName ? ` · ${esc(yName)}` : ""}</button>` : ""}${popOn ? `<button class="btn sm" data-act="toggle-poppanel" data-key="${esc(c.key)}">${icon("users", 15)}모집단 비율${c.popPct ? ` · ${Object.keys(c.popPct).length}개` : ""}</button>` : ""}</div>${scaled && expanded === c.key ? labelPanel(c, unm) : ""}${yearKind && expanded === c.key ? yearBucketPanel(c) : ""}${popOn && expandedPop === c.key ? popPanel(c, sv) : ""}</section></div>`;
+    return `<div class="column-workspace"><aside class="column-node-list"><div class="column-filter-list" role="group" aria-label="문항 상태 필터">${filters.map(([id, label]) => `<button class="column-filter${columnFilter === id ? " on" : ""}" data-act="column-filter" data-filter="${id}" aria-pressed="${columnFilter === id}">${label}<b>${filterCount(id)}</b></button>`).join("")}</div><div class="column-nodes">${visibleColumns.map((col, i) => `<button class="column-node ${nodeState(col)}${c.key === col.key ? " on" : ""}" data-act="column-select" data-key="${esc(col.key)}" aria-pressed="${c.key === col.key}"><span class="column-node-index">${col.index + 1}</span><span class="column-node-copy"><strong>${esc(col.label || col.header)}</strong><small>${esc(ROLES[col.role] || col.role)} · ${esc(sampleValues(col) || "응답 예 없음")}</small></span><span class="badge ${nodeState(col) === "review" ? "warn" : nodeState(col) === "ready" ? "ok" : "muted"}">${nodeBadge(col)}</span></button>`).join("") || `<div class="empty-inline"><div><b>해당 문항이 없습니다</b><p class="small muted">다른 필터를 선택해 주세요.</p></div></div>`}</div></aside><section class="column-editor" aria-label="선택 문항 설정"><header class="column-editor-head"><div><span class="column-editor-index">${c.index + 1}번 열 · ${esc(c.header)}</span><h3>${esc(c.label || c.header)}</h3></div><div class="row gap"><span class="badge ${nodeState(c) === "review" ? "warn" : "info"}">${esc(ROLES[c.role] || c.role)}</span>${colEdited(cb, c) ? `<button class="icon-btn sm" data-act="col-reset" data-key="${esc(c.key)}" title="자동 판별로 되돌리기" aria-label="${esc(c.label)} 자동 판별로 되돌리기">${icon("undo", 14)}</button>` : ""}</div></header>${reviewBox(c)}<div class="column-node-flow"><span>원본 열</span>${icon("right", 14)}<b>${esc(ROLES[c.role] || c.role)}</b>${numeric ? `${icon("right", 14)}<span>${c.scale?.min ?? "?"}~${c.scale?.max ?? "?"}점</span>` : ""}${c.domain ? `${icon("right", 14)}<span>${esc(domainName(c.domain))}</span>` : ""}${c.time ? `<span class="badge info">${c.time === "pre" ? "사전" : "사후"}</span>` : ""}</div><div class="column-edit-grid"><label class="field">표시 이름<input class="in" value="${esc(c.label)}" data-change="col" data-key="${esc(c.key)}" data-field="label" aria-label="${esc(c.header)} 표시 이름"></label><label class="field">분석 역할<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="role" aria-label="${esc(c.label)} 역할">${Object.entries(ROLES).map(([key, value]) => option(key, value, c.role === key)).join("")}</select></label>${numeric ? `<label class="field">척도 범위<span class="inline-inputs"><input class="in num" type="number" value="${c.scale?.min ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="min" aria-label="${esc(c.label)} 척도 최솟값"><i>~</i><input class="in num" type="number" value="${c.scale?.max ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="max" aria-label="${esc(c.label)} 척도 최댓값"></span></label><label class="field">측정 시점<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="time" aria-label="${esc(c.label)} 시점">${option("", "시점 없음", !c.time)}${option("pre", "사전", c.time === "pre")}${option("post", "사후", c.time === "post")}</select></label>${missingField(c)}` : ""}${c.role === "likert" ? `<label class="field">분석 영역<input class="in" list="domainList" value="${esc(domainName(c.domain))}" placeholder="영역 없음" data-change="col" data-key="${esc(c.key)}" data-field="domain" aria-label="${esc(c.label)} 영역"></label><label class="node-switch"><input type="checkbox" ${c.reverse ? "checked" : ""} data-change="col" data-key="${esc(c.key)}" data-field="reverse"><span><b>역문항</b><small>점수 방향을 반대로 계산</small></span></label>${c.time !== "pre" ? `<label class="node-switch"><input type="checkbox" ${c.isOverall ? "checked" : ""} data-change="col" data-key="${esc(c.key)}" data-field="isOverall"><span><b>전반 만족</b><small>대표 만족도 문항으로 사용</small></span></label>` : ""}` : ""}</div><div class="column-actions">${scaled ? `<button class="btn sm ${unm.length ? "primary" : ""}" data-act="toggle-labels" data-key="${esc(c.key)}">${icon("edit", 15)}보기 점수 설정${unm.length ? ` <span class="badge bad">${unm.reduce((sum, item) => sum + item.n, 0)}건 확인</span>` : ""}</button>` : ""}${yearKind ? `<button class="btn sm" data-act="toggle-yearbucket" data-key="${esc(c.key)}">${icon("grid", 15)}연도 구간${yName ? ` · ${esc(yName)}` : ""}</button>` : ""}${popOn ? `<button class="btn sm" data-act="toggle-poppanel" data-key="${esc(c.key)}">${icon("users", 15)}모집단 비율${c.popPct ? ` · ${Object.keys(c.popPct).length}개` : ""}</button>` : ""}</div>${scaled && expanded === c.key ? labelPanel(c, unm) : ""}${yearKind && expanded === c.key ? yearBucketPanel(c) : ""}${popOn && expandedPop === c.key ? popPanel(c, sv) : ""}</section></div>`;
   })() : `<div class="empty-inline"><div><b>설정할 문항이 없습니다</b><p class="small muted">다른 필터를 선택해 주세요.</p></div></div>`;
   // 연결 구조 화면도 빠른 설정과 같은 말로 보여 줘 두 화면의 의미가 어긋나지 않게 한다.
   columnWorkspace = columnWorkspace
@@ -328,7 +367,7 @@ export function render() {
       : yearKind ? "연도 구간과 모집단 비율이 필요할 때만 설정합니다." : c.role === "numeric" ? "결측 코드(예: 99)가 있을 때만 지정합니다." : "문자 보기의 점수와 결측 코드가 맞는지 확인합니다.";
     const optionContent = `${numeric ? `<div class="bulk-option-grid">${missingField(c)}</div>` : ""}${c.role === "likert" ? `<div class="bulk-option-grid"><label class="field bulk-domain-field"><span>같이 묶어 볼 주제 <em>선택</em></span><input class="in" list="domainList" value="${esc(domainName(c.domain))}" placeholder="예: 참여 경험" data-change="col" data-key="${esc(c.key)}" data-field="domain" aria-label="${esc(c.label)} 같이 묶어 볼 주제"><small>같은 주제를 묻는 문항이 2개 이상일 때만 같은 이름을 입력합니다. 한 문항만 분석하면 비워 두세요.</small></label><label class="node-switch"><input type="checkbox" ${c.reverse ? "checked" : ""} data-change="col" data-key="${esc(c.key)}" data-field="reverse"><span><b>점수 방향 반대로</b><small>부정 문항의 점수를 반대로 계산합니다.</small></span></label>${c.time !== "pre" ? `<label class="node-switch"><input type="checkbox" ${c.isOverall ? "checked" : ""} data-change="col" data-key="${esc(c.key)}" data-field="isOverall"><span><b>대표 만족도 문항</b><small>전반 만족도를 보여 줄 문항으로 사용합니다.</small></span></label>` : ""}</div>` : ""}<div class="bulk-question-actions">${scaled ? `<button class="btn sm ${unm.length ? "primary" : ""}" data-act="toggle-labels" data-key="${esc(c.key)}">${icon("edit", 15)}보기 점수 설정${unm.length ? ` <span class="badge bad">${unm.reduce((sum, item) => sum + item.n, 0)}건 확인</span>` : ""}</button>` : ""}${yearKind ? `<button class="btn sm" data-act="toggle-yearbucket" data-key="${esc(c.key)}">${icon("grid", 15)}연도 구간${yName ? ` · ${esc(yName)}` : ""}</button>` : ""}${popOn ? `<button class="btn sm" data-act="toggle-poppanel" data-key="${esc(c.key)}">${icon("users", 15)}모집단 비율${c.popPct ? ` · ${Object.keys(c.popPct).length}개` : ""}</button>` : ""}</div>${detailForBulk(c)}`;
     const hasOptions = c.role === "likert" || numeric || yearKind || popOn;
-    return `<article class="bulk-question-card ${nodeState(c)}"><header><div class="bulk-question-id"><span>${c.index + 1}</span><div><b>${esc(c.header)}</b><small>${esc(sampleValues(c) || "응답 예 없음")}</small></div></div><div class="row gap"><span class="badge ${nodeState(c) === "review" ? "warn" : nodeState(c) === "ready" ? "ok" : "muted"}">${nodeBadge(c)}</span>${colEdited(cb, c) ? `<button class="icon-btn sm" data-act="col-reset" data-key="${esc(c.key)}" title="자동 판별로 되돌리기" aria-label="${esc(c.label)} 자동 판별로 되돌리기">${icon("undo", 14)}</button>` : ""}</div></header><div class="bulk-question-fields"><label class="field">표시 이름<input class="in" value="${esc(c.label)}" data-change="col" data-key="${esc(c.key)}" data-field="label" aria-label="${esc(c.header)} 표시 이름"></label><label class="field">분석 역할<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="role" aria-label="${esc(c.label)} 역할">${Object.entries(ROLES).map(([key, value]) => option(key, value, c.role === key)).join("")}</select></label>${numeric ? `<label class="field">척도 범위<span class="inline-inputs"><input class="in num" type="number" value="${c.scale?.min ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="min" aria-label="${esc(c.label)} 척도 최솟값"><i>~</i><input class="in num" type="number" value="${c.scale?.max ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="max" aria-label="${esc(c.label)} 척도 최댓값"></span></label><label class="field">측정 시점<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="time" aria-label="${esc(c.label)} 시점">${option("", "시점 없음", !c.time)}${option("pre", "사전", c.time === "pre")}${option("post", "사후", c.time === "post")}</select></label>` : ""}</div>${hasOptions ? `<details class="bulk-question-options"${optionOpen ? " open" : ""}><summary><span><b>${optionTitle}</b><small>${optionGuide}</small></span>${unm.length ? `<span class="badge bad">${unm.reduce((sum, item) => sum + item.n, 0)}건 확인</span>` : ""}</summary><div class="bulk-question-options-body">${optionContent}</div></details>` : ""}</article>`;
+    return `<article class="bulk-question-card ${nodeState(c)}"><header><div class="bulk-question-id"><span>${c.index + 1}</span><div><b>${esc(c.header)}</b><small>${esc(sampleValues(c) || "응답 예 없음")}</small></div></div><div class="row gap"><span class="badge ${nodeState(c) === "review" ? "warn" : nodeState(c) === "ready" ? "ok" : "muted"}">${nodeBadge(c)}</span>${colEdited(cb, c) ? `<button class="icon-btn sm" data-act="col-reset" data-key="${esc(c.key)}" title="자동 판별로 되돌리기" aria-label="${esc(c.label)} 자동 판별로 되돌리기">${icon("undo", 14)}</button>` : ""}</div></header>${reviewBox(c)}<div class="bulk-question-fields"><label class="field">표시 이름<input class="in" value="${esc(c.label)}" data-change="col" data-key="${esc(c.key)}" data-field="label" aria-label="${esc(c.header)} 표시 이름"></label><label class="field">분석 역할<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="role" aria-label="${esc(c.label)} 역할">${Object.entries(ROLES).map(([key, value]) => option(key, value, c.role === key)).join("")}</select></label>${numeric ? `<label class="field">척도 범위<span class="inline-inputs"><input class="in num" type="number" value="${c.scale?.min ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="min" aria-label="${esc(c.label)} 척도 최솟값"><i>~</i><input class="in num" type="number" value="${c.scale?.max ?? ""}" data-change="col" data-key="${esc(c.key)}" data-field="max" aria-label="${esc(c.label)} 척도 최댓값"></span></label><label class="field">측정 시점<select class="in" data-change="col" data-key="${esc(c.key)}" data-field="time" aria-label="${esc(c.label)} 시점">${option("", "시점 없음", !c.time)}${option("pre", "사전", c.time === "pre")}${option("post", "사후", c.time === "post")}</select></label>` : ""}</div>${hasOptions ? `<details class="bulk-question-options"${optionOpen ? " open" : ""}><summary><span><b>${optionTitle}</b><small>${optionGuide}</small></span>${unm.length ? `<span class="badge bad">${unm.reduce((sum, item) => sum + item.n, 0)}건 확인</span>` : ""}</summary><div class="bulk-question-options-body">${optionContent}</div></details>` : ""}</article>`;
   };
   const orderedColumns = [...cb.columns].sort((a, b) => Number(needsReview(b)) - Number(needsReview(a)) || a.index - b.index);
   const reviewCount = orderedColumns.filter(needsReview).length;
@@ -359,7 +398,7 @@ export function render() {
       <div><span>분석 응답자</span><b>${sv.n}명</b></div>
     </div>
     <section class="setup-design" aria-labelledby="design-title"><div class="setup-design-head"><span class="eyebrow">조사 방식</span><h2 id="design-title">응답을 어떻게 받았나요?</h2><p>선택에 따라 사전·사후 변화 분석과 응답자 연결 방법이 달라집니다. 확실하지 않으면 ‘단일 시점 조사’로 시작하세요.</p></div><div class="design-choice-list" role="radiogroup" aria-label="조사 방식">${designChoices}</div></section>
-    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || foldNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${choiceWarn}${foldNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
+    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || foldNote || mergedNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${choiceWarn}${foldNote}${mergedNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
   </section>
 
   ${sheetCandidates.length > 1 ? `<section class="card">
@@ -448,6 +487,7 @@ export const actions = {
     if (!state.codebook.columns.some(c => c.key === el.dataset.key)) return;
     selectedColumnKey = el.dataset.key;
     refresh();
+    if (typeof innerWidth === "number" && innerWidth <= 960) setTimeout(() => document.querySelector(".column-editor")?.scrollIntoView({ block: "start" }), 60);   // 다시 그린 뒤 화면 위치를 되돌리는 일이 끝난 다음에 옮긴다. 한 단으로 쌓인 화면에서는 설정칸이 목록 아래에 있다
     centerSelectedTableRow(selectedColumnKey);
   },
   "column-filter": el => { if (["all", "review", "scale", "profile", "other"].includes(el.dataset.filter)) { columnFilter = el.dataset.filter; selectedColumnKey = ""; refresh(); } },
@@ -592,6 +632,7 @@ export const actions = {
     if (!c) return;
     selectedColumnKey = c.key;
     const f = el.dataset.field;
+    if (["role", "min", "max", "reverse"].includes(f)) c.checked = true;
     if (f === "label") c.label = el.value.trim() || c.header;
     else if (f === "role") {
       c.role = el.value;
@@ -603,6 +644,8 @@ export const actions = {
     } else if (f === "min" || f === "max") {
       const v = Number(el.value);
       c.scale = { ...(c.scale || { min: 1, max: 5 }), [f]: Number.isFinite(v) ? v : c.scale?.[f] };
+      const n = remapLabels(c);
+      if (n) toast(`척도 범위에 맞춰 보기 ${n}개의 점수도 다시 정했습니다`, "ok", 5000);
     } else if (f === "reverse" || f === "isOverall") c[f] = el.checked;
     else if (f === "missingCodes") c.missingCodes = cleanMissingCodes(el.value.split(/[,，、]/));
     else if (f === "domain") {
@@ -621,6 +664,12 @@ export const actions = {
     }
     invalidate(); refresh();
   },
+  "col-ok": el => { const c = colByKey(el.dataset.key); if (!c) return; c.checked = true; invalidate(); refresh(); },
+  "col-flip": el => { const c = colByKey(el.dataset.key); if (!c) return; c.reverse = !c.reverse; c.checked = true; invalidate(); toast(c.reverse ? "점수를 뒤집었습니다" : "파일에 적힌 점수를 그대로 씁니다", "ok"); refresh(); },
+  "answers-split": () => {
+    state.codebook.columns.filter(c => c.valueLabels && ["demographic", "single"].includes(c.role)).forEach(c => { c.valueLabels = null; c.variantsOff = true; });
+    invalidate(); toast("답을 적힌 그대로 따로 셉니다. Ctrl+Z로 되돌릴 수 있습니다.", "ok", 5000); refresh();
+  },
   "choice-apply": () => {
     const hints = compute().choiceHints;
     for (const x of hints) { const c = colByKey(x.key); c.role = x.role; delete c.autoWas; if (x.options) { c.options = x.options; c.delimiter = x.delimiter || ","; } }
@@ -634,7 +683,7 @@ export const actions = {
     c.label = a.label; c.role = a.role; c.scale = a.scale ? { ...a.scale } : null;
     c.labelMap = a.labelMap ? { ...a.labelMap } : null; c.labelSetId = a.labelSetId; c.labelAmbiguous = a.labelAmbiguous;
     c.reverse = a.reverse; c.time = a.time; c.isOverall = a.isOverall;
-    c.yearScheme = a.yearScheme; c.yearRefYear = a.yearRefYear;
+    c.yearScheme = a.yearScheme; c.yearRefYear = a.yearRefYear; delete c.checked;
     if (a.domainName) {
       let d = cb.domains.find(x => x.name === a.domainName);
       if (!d) { d = { id: `D${cb.domains.reduce((mx, x) => Math.max(mx, +x.id.slice(1) || 0), 0) + 1}`, name: a.domainName }; cb.domains.push(d); }

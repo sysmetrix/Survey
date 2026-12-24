@@ -508,6 +508,28 @@ try {
   await waitFor(`document.querySelector('.warnings')?.textContent.includes('한 문항으로 모았습니다')`);
   if (!await evaluate(`import('./js/ui/store.js').then(m => m.compute().analysis.multi.length === 1 && m.compute().analysis.cross.length === 1)`, true)) throw new Error("나뉜 열이 한 문항으로 모이지 않음");
   results.push("보기마다 나뉜 열 모으기 OK");
+
+  // 부정적으로 묻는 문항은 뒤집고 이유를 보여 주며, 한 번에 되돌릴 수 있다. 척도 범위를 바꾸면 보기 점수도 따라간다
+  await evaluate(`(async () => { const m = await import('./js/ui/store.js'), { matrixToSheet } = await import('./js/io/parse.js');
+    const word = ['전혀 그렇지 않다', '그렇지 않다', '그렇다', '매우 그렇다'], rows = Array.from({ length: 40 }, (_, i) => [2 + i % 4, 2 + (i + 1) % 4, 5 - i % 4, i % 9 === 8 ? '그런 편이다' : word[i % 4], i % 8 ? '남' : '남자']);
+    m.loadDataset({ fileName: '방향.xlsx', source: 'file', sheets: [matrixToSheet('응답', [['내용에 만족한다', '강사가 친절했다', '활동이 지루했다', '안전하다고 느꼈다', '성별'], ...rows])] }); location.hash = '#/load'; })()`, true);
+  await sleep(300);
+  await evaluate(`location.hash = '#/setup'`);
+  await waitFor(`document.querySelector('.warnings')?.textContent.includes('부정적으로 묻는 문항 1개') && document.querySelector('.warnings').textContent.includes('남자→남')`);
+  await evaluate(`document.querySelector('[data-act="setup-mode"][data-mode="quick"]')?.click()`);
+  await evaluate(`document.querySelector('[data-act="column-select"][data-key="s0c2"]').click()`);
+  await waitFor(`!!document.querySelector('.review-box [data-act="col-flip"]')`);
+  const pick = `import('./js/ui/store.js').then(m => { const c = m.state.codebook.columns, A = m.compute().analysis; return [c[2].reverse, !!c[2].checked, c[3].scale.max, A.items[3].n, A.items[3].invalid]; })`;
+  if (!(await evaluate(pick, true))[0]) throw new Error("부정 문항이 뒤집히지 않음");
+  await evaluate(`document.querySelector('.review-box [data-act="col-flip"]').click()`);
+  await waitFor(`!document.querySelector('.review-box [data-act="col-flip"]')`);
+  await evaluate(`document.querySelector('[data-act="column-select"][data-key="s0c3"]').click()`);
+  await waitFor(`!!document.querySelector('[data-key="s0c3"][data-field="max"]')`);
+  await evaluate(`(() => { const el = document.querySelector('[data-key="s0c3"][data-field="max"]'); el.value = document.querySelector('[data-key="s0c3"][data-field="max"]').value === '5' ? '4' : '5'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(300);
+  const after = await evaluate(pick, true);
+  if (after[0] || !after[1] || after[3] !== 40 || after[4]) throw new Error("점수 방향·척도 범위 고치기가 맞지 않음: " + JSON.stringify(after));
+  results.push("부정 문항 뒤집기·되돌리기, 척도 범위에 맞춘 보기 점수, 같은 답 합치기 OK");
   }
 
   if (part("a11y")) {

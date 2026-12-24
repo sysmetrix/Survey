@@ -1,8 +1,8 @@
 // 소수 집단 표시 규칙 (보고서·발표 공용, 순수 모듈): 5명 미만 집단의 점수·인원이 그대로 실려 개인이 드러나는 것을 막는다.
-// 화면에 싣는 값만 묶고, 검정 통계는 원래 집단으로 계산한 값을 그대로 쓴다.
+// 화면에 싣는 값만 묶고, 검정은 묶기 전 집단 중 5명 이상인 집단끼리 한 값을 쓴다.
 export const MIN_SHOWN_N = 5;
-export const MERGED_LABEL = "기타(5명 미만 합산)";
-export const MERGE_NOTE = "주: 개인 식별을 막기 위해 5명 미만 집단은 ‘기타(5명 미만 합산)’로 묶음. 묶어도 5명 미만이면 다음으로 작은 집단까지 함께 묶음";
+export const MERGED_LABEL = "그 외(5명 미만 항목 포함)";
+export const MERGE_NOTE = "주: 개인 식별을 막기 위해 5명 미만 집단은 ‘그 외(5명 미만 항목 포함)’로 묶음. 묶어도 5명 미만이면 다음으로 작은 집단까지 함께 묶음";
 export const OMIT_NOTE = "※ 5명 미만 집단이 있어 개인이 드러날 수 있으므로 집단별 점수 비교를 싣지 않음";
 
 /** 인원이 적은 번호부터 골라 담되, 합이 minN 이상이 될 때까지 다음으로 작은 것을 더함(뺄셈으로 역산 방지) */
@@ -80,6 +80,6 @@ export function displayCross(c, toScore = null) {
     },
     /** 묶었을 때는 평균차 신뢰구간의 가운데 값으로 원래 집단 점수를 역산할 수 있어 구간을 뺌 */
     shownTest: test => (test && plan.merged ? { ...test, ci: null } : test),
-    notes: rows => [plan.merged && MERGE_NOTE, plan.merged && "검정은 묶기 전 집단으로 계산함", rows.some(r => cells(r).some(x => x.hidden)) && "유효 응답이 5명 미만이거나 뺄셈으로 알 수 있는 칸은 ‘-’로 표시함"].filter(Boolean),
+    notes: rows => [plan.merged && MERGE_NOTE, plan.merged && "검정은 묶기 전 집단 중 5명 이상인 집단끼리 계산함", rows.some(r => cells(r).some(x => x.hidden)) && "유효 응답이 5명 미만이거나 뺄셈으로 알 수 있는 칸은 ‘-’로 표시함"].filter(Boolean),
   };
 }

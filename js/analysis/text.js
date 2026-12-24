@@ -2,7 +2,7 @@
 import { maskPII, findPersonNames } from "../core/util.js";
 import { responseId, cleanReview } from "./text-review.js";
 
-const STOP = new Set("것 수 등 및 또 그리고 하지만 그러나 따라서 또한 즉 그래서 이 그 저 좀 너무 정말 진짜 매우 아주 조금 많이 더 잘 안 못 없음 없다 없습니다 있음 있다 특별히 특히 모든 이런 그런 저런 어떤 무엇 이번 다음 우리 저희 제가 제 나 내 때 중 위 후 전 통해 위해 대해 대한 관련 경우 때문 같은 같아요 같습니다 생각 생각합니다 합니다 했습니다 하는 해서 하고 하면 되는 되었다 되어 있어서 있었습니다 좋겠습니다 좋겠다 해주세요 주세요 프로그램에서 내가 제가 나는 저는 것이 것을 무엇인지 생각해 좋아 너무 있어서 되어 해서 하면서 수있 있고 없고 좀더 조금더 이번에 다음에".split(" "));
+const STOP = new Set("것 수 등 및 또 그리고 하지만 그러나 따라서 또한 즉 그래서 이 그 저 좀 너무 정말 진짜 매우 아주 조금 많이 더 잘 안 못 없음 없다 없습니다 있음 있다 특별히 특히 모든 이런 그런 저런 어떤 무엇 이번 다음 우리 저희 제가 제 나 내 때 중 위 후 전 통해 위해 대해 대한 관련 경우 때문 같은 같아요 같습니다 생각 생각합니다 합니다 했습니다 하는 해서 하고 하면 되는 되었다 되어 있어서 있었습니다 좋겠습니다 좋겠다 해주세요 주세요 프로그램에서 내가 제가 나는 저는 것이 것을 무엇인지 생각해 좋아 너무 있어서 되어 해서 하면서 수있 있고 없고 좀더 조금더 이번에 다음에 주세 와주세 해주세 하세 재밌 재밌었 재미있 좋았 있으".split(" "));
 const ENDINGS = /(었습니다|았습니다|였습니다|했습니다|습니다|입니다|이에요|예요|었어요|았어요|했어요|해요|어요|아요|네요|군요|는데|지만|어서|아서|해서|으면|에서|에게|께서|까지|부터|처럼|보다|이랑|하고|으로|이나|라서|이라|이다|였다|했다|한다|하는|하게|했던|적인|스러운|스럽다|은|는|이|가|을|를|에|의|와|과|도|로|만|요|고|며|게|음|함)$/;
 
 // 용언 활용형(키워드로 부적합) — 어간만 남은 짧은 형태 포함
@@ -69,7 +69,7 @@ export const DEFAULT_THEMES = [
   { id: "content", name: "프로그램 내용", keys: ["내용", "체험", "주제", "수업", "교육", "실습", "만들기", "게임", "탐색", "직업", "종류", "다양", "강의", "커리큘럼"] },
   { id: "staff", name: "강사·운영진", keys: ["강사", "선생님", "쌤", "멘토", "진행", "설명", "친절", "운영진", "담당자", "선생"] },
   { id: "facility", name: "시설·환경", keys: ["시설", "장소", "공간", "환경", "교실", "냉방", "난방", "에어컨", "화장실", "주차", "의자", "책상", "넓", "좁"] },
-  { id: "time", name: "운영시간·일정", keys: ["시간", "일정", "기간", "회차", "짧", "길", "요일", "방학", "주말", "평일", "늦게", "일찍"] },
+  { id: "time", name: "운영시간·일정", keys: ["시간", "일정", "기간", "회차", "시간이 짧", "기간이 짧", "짧았", "짧아", "짧은", "길었", "길어", "너무 길", "요일", "방학", "주말", "평일", "늦게", "일찍"] },
   { id: "access", name: "홍보·신청·접근성", keys: ["홍보", "안내", "신청", "접수", "교통", "거리", "위치", "공지", "알림", "문자", "연락"] },
   { id: "peer", name: "참여자·관계", keys: ["친구", "또래", "팀", "모둠", "협력", "소통", "관계", "사람들", "형", "언니", "동생"] },
   { id: "growth", name: "성장·효과", keys: ["도움", "배움", "배웠", "알게", "자신감", "진로", "꿈", "성장", "변화", "경험", "깨달", "생각하게"] },
@@ -83,6 +83,10 @@ export function themesOf(text, themes = DEFAULT_THEMES) {
   return themes.filter(t => t.keys.some(k => s.includes(k))).map(t => t.id);
 }
 
+/** 좋았던 점을 물은 문항에서는 '어려웠지만 재밌었다' 같은 답을 개선 요구로 세지 않는다 */
+export const isPraiseQuestion = h => /좋았던|기억에\s*남|인상\s*깊|달라진|변화된|배운\s*점|도움이?\s*(된|되었던)/.test(h) && !/아쉬|불편|개선|바라|나빴|힘들|어려웠|부족/.test(h);
+const typeIn = (type, text, praise) => (praise && type === "negative" && !/없|별로|안\s|않|실망|최악|불친절/.test(text) ? "neutral" : type);
+
 /** 담당자가 고른 대표 의견은 자동으로 고르는 수(3건)를 넘어도 이만큼까지 싣는다 */
 export const MAX_PICKED = 5;
 
@@ -90,14 +94,14 @@ export const MAX_PICKED = 5;
  * @param {(string|null)[]} values
  * @param {{groups?: (string|null)[], themes?: any[], maxQuotes?: number, review?: object}} opts  review: 담당자가 고친 유형·주제·대표 의견(text-review.js)
  */
-export function textAnalysis(values, { themes = DEFAULT_THEMES, maxQuotes = 3, groups = null, review = null } = {}) {
+export function textAnalysis(values, { themes = DEFAULT_THEMES, maxQuotes = 3, groups = null, review = null, praise = false } = {}) {
   const edits = cleanReview(review), themeIds = new Set(themes.map(t => t.id));
-  const items = values.map((v, i) => ({ i, text: v === null ? null : String(v).trim() })).filter(x => x.text && x.text.length >= 2);
+  const items = values.map((v, i) => ({ i, text: v === null ? null : String(v).trim() })).filter(x => x.text && (x.text.length >= 2 || /^(?![무네예음])[가-힣]$/.test(x.text)));
   // 어느 응답에서든 직함과 함께 나온 이름은 다른 응답에서 직함 없이 나와도 가린다
   const names = [...new Set(items.flatMap(x => findPersonNames(x.text)))];
   const mask = t => maskPII(t, names);
   const responses = items.map(x => {
-    const id = responseId(x.text), e = edits[id] || {}, autoType = classify(x.text), autoThemes = themesOf(x.text, themes);
+    const id = responseId(x.text), e = edits[id] || {}, autoType = typeIn(classify(x.text), x.text, praise), autoThemes = themesOf(x.text, themes);
     return { ...x, id, autoType, autoThemes, type: e.type || autoType, themes: e.themes ? e.themes.filter(t => themeIds.has(t)) : autoThemes, quote: e.quote || 0, reviewed: !!(e.type || e.themes) };
   }).map(x => ({ ...x, tokens: tokenize(mask(x.text).replace(/[가-힣]○○|[\d*]+-\*+(-\*+)?|\*{3}@\*{3}/g, " ")) })); // 가린 이름·연락처는 키워드에서도 제외
   const substantive = responses.filter(r => r.type !== "none");
@@ -120,16 +124,16 @@ export function textAnalysis(values, { themes = DEFAULT_THEMES, maxQuotes = 3, g
   // 대표 인용문: 15~150자, 키워드 점수 높은 순, 개인정보 마스킹
   const kwScore = new Map(keywords.map((k, idx) => [k.word, 30 - idx]));
   const isImprove = r => r.type === "negative" || r.type === "suggestion";
-  const rank = (list, n) => {
+  const rank = (list, n, byTheme = false) => {
     const seen = new Set();
     return list.filter(r => r.quote > 0 || (!r.quote && r.text.length >= 10 && r.text.length <= 150))
-      .map(r => ({ r, s: (r.quote > 0 ? 1e6 : 0) + r.tokens.reduce((s, t) => s + (kwScore.get(t) || 0), 0) / Math.sqrt(r.tokens.length || 1) }))
+      .map(r => ({ r, s: (r.quote > 0 ? 1e6 : 0) + r.tokens.reduce((s, t) => s + (kwScore.get(t) || 0), 0) / Math.sqrt(r.tokens.length || 1) / (byTheme ? Math.max(1, r.themes.length) : 1) }))
       .sort((a, b) => b.s - a.s)
       .filter(x => { const k = x.r.text.replace(/\s+/g, ""); if (seen.has(k)) return false; seen.add(k); return true; })
       .filter((x, i) => i < n || (x.r.quote > 0 && i < MAX_PICKED)).map(x => mask(x.r.text));
   };
   const pick = type => rank(substantive.filter(r => (type === "improve" ? isImprove(r) : r.type === type)), maxQuotes);
-  const themeQuotes = Object.fromEntries(themes.map(t => [t.id, rank(substantive.filter(r => isImprove(r) && r.themes.includes(t.id)), 2)]));
+  const themeQuotes = Object.fromEntries(themes.map(t => [t.id, rank(substantive.filter(r => isImprove(r) && r.themes.includes(t.id)), 2, true)]));
 
   let byGroup = null;
   if (groups) {

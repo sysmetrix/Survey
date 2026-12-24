@@ -2,7 +2,7 @@
 import { itemStats, numericStats, domainStats, npsStats, singleStats, multiStats, respondentProfile } from "./items.js";
 import { crossAnalysis, numericCrossAnalysis, demographicAssociations } from "./cross.js";
 import { prepostAnalysis } from "./prepost.js";
-import { textAnalysis, DEFAULT_THEMES } from "./text.js";
+import { textAnalysis, DEFAULT_THEMES, isPraiseQuestion } from "./text.js";
 import { cleanThemes } from "./text-review.js";
 import { pearson } from "../stats/correlation.js";
 import { ols } from "../stats/regression.js";
@@ -13,7 +13,7 @@ import { josa } from "../narrative/josa.js";
 /** 주관식 문항 분석 — 담당자가 고친 분류는 이 부분만 다시 계산한다(store.js) */
 export function analyzeTexts(survey, codebook = survey.codebook, groups = null) {
   const themes = [...DEFAULT_THEMES, ...cleanThemes(codebook.textThemes)];
-  return survey.texts.map(c => ({ key: c.key, label: c.label, ...textAnalysis(survey.values(c.key), { groups, themes, review: codebook.textReview?.[c.key] }) }));
+  return survey.texts.map(c => ({ key: c.key, label: c.label, ...textAnalysis(survey.values(c.key), { groups, themes, review: codebook.textReview?.[c.key], praise: isPraiseQuestion(c.header || c.label) }) }));
 }
 
 /** scoreBasis: "exact"(반올림 전 평균으로 환산) | "rounded"(반올림 후 평균으로 환산) — 정렬·수준 판정·성과지표 판정은 여기서 정해진 환산 점수를 그대로 따른다 */
@@ -25,7 +25,8 @@ export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact
   const nonOverall = items.filter(it => !it.isOverall);
 
   // 전체 신뢰도 (전반 만족 문항 제외)
-  const relCols = survey.scales.filter(c => !c.isOverall);
+  // 일부에게만 물은 문항이 끼면 그 문항에 답한 몇 명만으로 계산되므로, 절반 넘게 비어 있는 문항은 뺀다
+  const relCols = survey.scales.filter(c => !c.isOverall && survey.values(c.key).filter(x => x !== null).length >= survey.n * 0.5);
   const reliability = relCols.length >= 2 ? cronbachAlpha(relCols.map(c => ({ name: c.label, values: survey.values(c.key) }))) : null;
 
   // 상관 (최대 20문항)

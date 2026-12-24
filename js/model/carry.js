@@ -19,6 +19,7 @@ export function mergeColumn(saved, fresh, { carry = false } = {}) {
   if (fresh.labelMap && sameScale) col.labelMap = { ...fresh.labelMap, ...(saved.labelMap || {}) };
   // 복수응답 보기는 해마다 바뀌므로 새 자료에서 찾은 보기를 쓴다
   if (col.role === "multi") { col.options = fresh.role === "multi" ? fresh.options : null; col.delimiter = fresh.role === "multi" ? fresh.delimiter : null; }
+  if (fresh.valueLabels && !saved.variantsOff) col.valueLabels = { ...fresh.valueLabels, ...(saved.valueLabels || {}) };
   col.missingSuggest = fresh.missingSuggest;
   col.carriedFrom = saved.key;
   return col;

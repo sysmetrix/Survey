@@ -2,7 +2,7 @@
 // 원칙(데이터 스토리텔링): 슬라이드당 하나의 메시지, 결론을 말하는 제목(행동형 제목), 핵심 수치 1개 강조,
 //   차트는 메시지에 맞는 형태 1개, 근거(n·검정)는 각주·발표자 노트로
 import { pastTrendSeries } from "../analysis/past-compare.js";
-import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS, sigPhrase } from "../narrative/vocab.js";
+import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS, sigPhrase, isSatisItem, isSatisSurvey, byLabel, meanOnlySig as rankDisagrees } from "../narrative/vocab.js";
 import { pastChange } from "../evaluation/past-kpi.js";
 import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
@@ -32,7 +32,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   const overall = A.overallItem, tot = A.total;
   const detail = A.items.filter(it => !it.isOverall).sort((a, b) => b.score100 - a.score100);
   const sat = overall ? overall.score100 : tot?.score100;
-  const n = A.meta.n;
+  const n = A.meta.n, satis = isSatisSurvey(A.items), scoreWord = overall || satis ? "만족도" : "척도 문항 평균";
   const title = S.reportTitle || (LM?.programName ? LM.programName : "설문조사 결과");
   const colOf = key => CB?.columns.find(c => c.key === key);
 
@@ -48,7 +48,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   const stats = [{ id: "n", label: "응답자", value: String(n), unit: "명", sub: P?.matching && !P.unpaired ? `사전·사후 매칭 ${P.matchedN}명` : DESIGN_LABELS[A.meta.design] }];
   if (E?.results.length) stats.push({ id: "kpi", label: "성과지표 달성", value: E.summary.measured ? `${E.summary.achieved}/${E.summary.measured}` : "-", unit: E.summary.measured ? "개" : "", sub: E.summary.measured ? "판정 가능한 지표 기준" : "판정 가능한 지표 없음", tone: "neutral" });
   if (ALLP) stats.push({ id: "prepost", label: "참여 전후 변화", value: signed(ALLP.diff), unit: "점", sub: `${f2(ALLP.mPre)} → ${f2(ALLP.mPost)} · ${pText(ALLP.primary.p)}`, tone: ALLP.primary.p < 0.05 && ALLP.diff > 0 ? "good" : "neutral" });
-  if (Number.isFinite(sat)) stats.push({ id: "sat", label: overall ? "전반적 만족도" : "만족도", value: f2(sat), unit: "점", sub: `100점 환산 · ${levelWord(sat, t)}` });
+  if (Number.isFinite(sat)) stats.push({ id: "sat", label: overall ? "전반적 만족도" : scoreWord, value: f2(sat), unit: "점", sub: `100점 환산 · ${levelWord(sat, t)}` });
   const nps0 = currentNps(A.nps)[0], npsName = nps0 ? npsHeadline(nps0, A.nps) : "";
   if (nps0) stats.push({ id: "nps", label: npsName, value: signed(nps0.nps, 1), unit: "", sub: `추천 ${f1(nps0.promoters)}% · 비추천 ${f1(nps0.detractors)}%` });
   const outlook = overallOutlook(A, E, t);
@@ -56,7 +56,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   if (E?.summary.measured) head.push(`성과지표 ${E.summary.measured}개 중 ${E.summary.achieved}개 달성`);
   if (ALLP && ALLP.primary.p < 0.05 && ALLP.diff > 0) head.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 향상`);
   if (ALLP && ALLP.primary.p < 0.05 && ALLP.diff < 0) head.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 하락`);
-  if (head.length < 2 && Number.isFinite(sat)) head.push(`만족도 ${f2(sat)}점(${levelWord(sat, t)})`);
+  if (head.length < 2 && Number.isFinite(sat)) head.push(`${scoreWord} ${f2(sat)}점(${levelWord(sat, t)})`);
   add({ id: "summary", type: "stats", section: "한눈에 보기", title: head.slice(0, 2).join(", ") || "조사 결과 요약", stats: stats.slice(0, 5), notes: stats.map(s => `${s.label}: ${s.value}${s.unit} (${s.sub})`) });
 
   // 3. 성과지표
@@ -123,11 +123,11 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   if (detail.length >= 2) {
     const hi = detail[0], lo = detail.at(-1);
     add({ id: "ranking",
-      type: "chart", section: "만족도",
+      type: "chart", section: satis ? "만족도" : "문항별 점수",
       title: f2(hi.score100) === f2(lo.score100) ? `세부 문항 ${detail.length}개의 점수가 모두 ${f2(hi.score100)}점으로 같습니다`
-        : `${topNames(detail, i => f2(i.score100), i => q(short(i.label, 16)))} ${f2(hi.score100)}점으로 가장 높고, ${topNames([...detail].reverse(), i => f2(i.score100), i => q(short(i.label, 16)))} ${f2(lo.score100)}점으로 가장 낮습니다`,
+        : `${topNames(detail, i => f2(i.score100), i => q(short(reverseTag(i), 16)))} ${f2(hi.score100)}점으로 가장 높고, ${topNames([...detail].reverse(), i => f2(i.score100), i => q(short(reverseTag(i), 16)))} ${f2(lo.score100)}점으로 가장 낮습니다`,
       subtitle: tot && Number.isFinite(tot.score100) ? `세부 문항 평균 ${f2(tot.score100)}점(100점 환산, ${levelWord(tot.score100, t)})` : "",
-      chart: { kind: "hbar", data: detail.slice(0, 12).map(i => ({ label: i.label, value: i.score100 })), opts: { max: 100, refValue: tot?.score100 ?? null, refLabel: "평균", unit: "점", width: 900, labelWidth: 280, valueFmt: f2 } },
+      chart: { kind: "hbar", data: detail.slice(0, 12).map(i => ({ label: reverseTag(i), value: i.score100 })), opts: { max: 100, refValue: tot?.score100 ?? null, refLabel: "평균", unit: "점", width: 900, labelWidth: 280, valueFmt: f2 } },
       notes: detail.map(i => `${i.label}: ${f2(i.mean)}점(100점 ${f2(i.score100)}, 긍정 ${f1(i.top2)}%, 부정 ${f1(i.bottom2)}%)`),
       source: `100점 환산 = (평균 - 최소) ÷ (최대 - 최소) × 100${A.meta.scoreBasis === "rounded" ? "(표시된 소수 둘째 자리 평균 기준)" : "(반올림 전 평균 기준)"} · n=${Math.min(...detail.map(i => i.n))}`,
     });
@@ -137,13 +137,16 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   const withOverall = [overall, ...detail].filter(Boolean);
   {
     // 보기(동의형·만족형 등)가 같은 문항이 가장 많은 묶음만 한 장에 실음
-    const group = labelGroups(withOverall, colOf)[0], dist = group ? group.items.slice(0, 10) : [];
+    const groups = labelGroups(withOverall, colOf), top = groups.flatMap(g => g.items).sort((a, b) => b.bottom2 - a.bottom2)[0];
+    // 부정응답이 가장 많은 문항이 그림에 꼭 들어가도록, 그 문항이 있는 묶음을 싣고 10개를 넘으면 마지막 자리에 넣는다
+    const group = top?.bottom2 >= 10 ? groups.find(g => g.items.includes(top)) : groups[0], dist = group ? group.items.slice(0, 10) : [];
     if (dist.length) {
-      const worst = [...dist].sort((a, b) => b.bottom2 - a.bottom2)[0];
+      const worst = [...group.items].sort((a, b) => b.bottom2 - a.bottom2)[0];
+      if (worst.bottom2 >= 10 && !dist.includes(worst)) dist[dist.length - 1] = worst;
       const minTop = Math.min(...dist.map(i => i.top2));
       add({ id: "dist",
         type: "chart", section: "응답 분포",
-        title: worst.bottom2 >= 10 ? `${q(short(worst.label, 18))} 부정응답이 ${f1(worst.bottom2)}%로 가장 많습니다` : `${dist.length === withOverall.length ? "모든 문항" : `문항 ${dist.length}개`}의 긍정응답률이 ${f1(minTop)}% 이상입니다`,
+        title: worst.bottom2 >= 10 ? `${q(short(reverseTag(worst), 18))} 부정응답이 ${f1(worst.bottom2)}%로 가장 많습니다` : `${dist.length === withOverall.length ? "모든 문항" : `문항 ${dist.length}개`}의 긍정응답률이 ${f1(minTop)}% 이상입니다`,
         subtitle: "가운데 선 왼쪽은 부정, 오른쪽은 긍정 응답(%)",
         chart: { kind: "likertDiverging", rows: dist.map(it => ({ label: reverseTag(it), pct: it.freq.pct, n: it.n })), levelLabels: group.labels, opts: { width: 900, labelWidth: 260 } },
         notes: [...dist.map(i => `${reverseTag(i)}: 긍정 ${f1(i.top2)}%, 부정 ${f1(i.bottom2)}%`), dist.some(i => i.reverse) ? REVERSE_FIG_NOTE : ""].filter(Boolean),
@@ -223,13 +226,13 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   // 같은 특성 안의 문항별 비교는 Holm 보정 p(r.pHolm) 기준
   // 5명 미만 집단은 보고서와 같은 규칙으로 묶고, 묶어서 비교할 집단이 남지 않으면 싣지 않음
   const toScore = (m, row) => { const it = A.items.find(x => x.key === row.key); return it ? score100(m, it.min, it.max, A.meta.scoreBasis) : m; };
-  A.cross.filter(c => c.rows.some(r => r.test && isSig(r))).map(c => ({ c, view: displayCross(c, toScore) })).filter(x => !x.view.omitted).slice(0, 2).forEach(({ c, view }) => {
-    const sigRows = c.rows.filter(r => r.test && isSig(r)).slice(0, 5);
-    const r0 = sigRows[0];
+  A.cross.filter(c => c.rows.some(r => r.test && isSig(r))).map(c => ({ c, view: displayCross(c, toScore) })).filter(x => !x.view.omitted && x.c.rows.some(r => r.test && isSig(r) && !rankDisagrees(r))).slice(0, 2).forEach(({ c, view }) => {
+    const sigRows = c.rows.filter(r => r.test && isSig(r)).sort((a, b) => rankDisagrees(a) - rankDisagrees(b)).slice(0, 5);
+    const r0 = sigRows[0];   // 순위로 견주면 유의하지 않은 문항은 제목으로 내세우지 않는다
     const st = view.ranked(r0);
     add({ id: `cross-${c.label}`,
       type: "chart", section: "집단 비교",
-      title: `${josa(c.label, "에")} 따라 ${q(short(r0.label, 16))} 만족도가 다릅니다${st.length >= 2 ? `(${st[0].group} ${f2(st[0].value)} > ${st.at(-1).group} ${f2(st.at(-1).value)})` : ""}`,
+      title: `${byLabel(c.label, "에 따라")} ${q(short(r0.label, 16))} ${isSatisItem(A.items.find(x => x.key === r0.key) || r0) ? "만족도가" : "점수가"} 다릅니다${st.length >= 2 ? `(${st[0].group} ${f2(st[0].value)} > ${st.at(-1).group} ${f2(st.at(-1).value)})` : ""}`,
       subtitle: `통계적으로 유의한 차이가 있는 문항 ${sigRows.length}개`,
       chart: { kind: "groupedHbar", categories: sigRows.map(r => r.label), series: view.groups.slice(0, 4).map((g, gi) => ({ name: g.name, values: sigRows.map(r => view.cells(r)[gi].value) })), opts: { max: 100, width: 900, labelWidth: 240, valueFmt: f2 } },
       notes: [...sigRows.map(r => `${r.label}: ${statParen(view.shownTest(r.test))}`), view.merged ? `5명 미만 집단은 ‘${MERGED_LABEL}’로 묶어 표시하며, 검정은 묶기 전 집단 기준` : ""].filter(Boolean),
@@ -243,11 +246,11 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
     const improveTx = [...texts].sort((a, b) => (b.types.negative + b.types.suggestion) - (a.types.negative + a.types.suggestion))[0];
     const positiveTx = [...texts].sort((a, b) => b.types.positive - a.types.positive)[0];
     const themes = [...improveTx.themes].sort((a, b) => b.negative - a.negative).filter(th => th.negative > 0).slice(0, 6);
-    const topTheme = themes[0];
+    const topTheme = themes[0]?.negative >= 3 ? themes[0] : null, nImprove = improveTx.types.negative + improveTx.types.suggestion;
     add({ id: "voice",
       type: "voice", section: "참여자 목소리",
-      title: topTheme ? themes[1]?.negative === topTheme.negative ? `개선 의견은 ${q(topTheme.name)}, ${q(themes[1].name)} 관련이 많습니다(각 ${topTheme.negative}건)` : `개선 의견은 ${q(topTheme.name)} 관련이 가장 많습니다(${topTheme.negative}건)` : `긍정 의견이 ${positiveTx.types.positive}건 모였습니다`,
-      subtitle: `${q(improveTx.label)} 응답 ${improveTx.nSubstantive}건 ${improveTx.nReviewed || positiveTx.nReviewed ? "자동 분류 후 담당자 수정" : "자동 분류"}`,
+      title: topTheme ? themes[1]?.negative === topTheme.negative ? `개선 의견은 ${q(topTheme.name)}, ${q(themes[1].name)} 관련이 많습니다(각 ${topTheme.negative}건)` : `개선 의견은 ${q(topTheme.name)} 관련이 가장 많습니다(${topTheme.negative}건)` : positiveTx.types.positive > nImprove ? `긍정 의견이 ${positiveTx.types.positive}건 모였습니다` : nImprove ? `개선 의견 ${nImprove}건은 원문으로 확인할 필요가 있습니다` : `의견이 ${improveTx.nSubstantive}건 모였습니다`,
+      subtitle: `${q((!topTheme && positiveTx.types.positive > nImprove ? positiveTx : improveTx).label)} 응답 ${(!topTheme && positiveTx.types.positive > nImprove ? positiveTx : improveTx).nSubstantive}건 ${improveTx.nReviewed || positiveTx.nReviewed ? "자동 분류 후 담당자 수정" : "자동 분류"}`,
       chart: themes.length ? { kind: "hbar", data: themes.map(th => ({ label: th.name, value: th.negative })), opts: { width: 560, labelWidth: 150, unit: "건", valueFmt: v => String(Math.round(v)) } } : null,
       quotes: { positive: positiveTx.quotes.positive.slice(0, 2), improve: improveTx.quotes.improve.slice(0, 2) },
       notes: texts.map(tx => `${tx.label}: 긍정 ${tx.types.positive}, 개선·건의 ${tx.types.negative + tx.types.suggestion}, 주요 키워드 ${tx.keywords.slice(0, 6).map(k => k.word).join(", ")}`),
@@ -265,7 +268,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   }
   detail.filter(i => i.score100 >= t.level[1]).slice(0, 2).forEach(i => good.push(`${short(i.label, 20)} ${f2(i.score100)}점`));
   if (E) E.results.filter(r => r.judgment === "미달성").slice(0, 2).forEach(r => { improve.push(`${r.name} 미달성(${kpiRateText(r, t)})`); next.push(`${r.name}: 원인 검토·운영 방식 보완`); });
-  if (outlook.satLow) { improve.push(`${overall ? "전반적 만족도" : "만족도"} ${f2(sat)}점(${levelWord(sat, t)})`); next.push("불만족 원인 확인·운영 전반 점검"); }
+  if (outlook.satLow) { improve.push(`${overall ? "전반적 만족도" : scoreWord} ${f2(sat)}점(${levelWord(sat, t)})`); next.push(satis ? "불만족 원인 확인·운영 전반 점검" : "점수가 낮은 원인 확인"); }
   if (outlook.declined.length) { const d = [...outlook.declined].sort((a, b) => a.diff - b.diff)[0]; improve.push(`${short(d.label, 18)} ${signed(d.diff)}점 하락${outlook.declined.length > 1 ? ` 등 ${outlook.declined.length}개 문항` : ""}`); next.push("점수가 떨어진 문항의 원인 점검"); }
   else if (outlook.allDeclined) { improve.push(`참여 후 성과 점수 ${signed(ALLP.diff)}점 하락`); next.push("점수가 떨어진 원인 점검"); }
   if (outlook.droppedNoTest.length) { const d = [...outlook.droppedNoTest].sort((a, b) => a.diff - b.diff)[0]; improve.push(`${short(d.label, 18)} ${signed(d.diff)}점 하락(검정 불가)`); next.push("점수가 떨어진 문항의 원인 점검"); }
@@ -275,7 +278,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
   const focusKeys = new Set((A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").slice(0, 2).map(p => p.key));
   const lows = detail.filter(i => i.score100 < t.level[2] && !focusKeys.has(i.key)).reverse();
   (A.ipa?.points || []).filter(p => p.quadrant === "집중 개선").slice(0, 2).forEach(p => { improve.push(`${short(p.label, 20)} 만족도 ${f2(p.performance)}점`); next.push(`${short(p.label, 20)} 개선 과제 수립`); });
-  if (lows.length) { improve.push(`${short(lows[0].label, 20)} ${f2(lows[0].score100)}점${lows.length > 1 ? ` 등 낮은 문항 ${lows.length}개` : ""}`); next.push("점수가 낮은 문항의 세부 원인 점검"); }
+  if (lows.length) { improve.push(`${short(reverseTag(lows[0]), 20)} ${f2(lows[0].score100)}점${lows.length > 1 ? ` 등 낮은 문항 ${lows.length}개` : ""}`); next.push("점수가 낮은 문항의 세부 원인 점검"); }
   texts.forEach(tx => tx.themes.filter(th => th.negative >= 3).slice(0, 1).forEach(th => improve.push(`주관식 ${th.name} 개선 요구 ${th.negative}건`)));
   if (P) P.items.filter(i => Number.isFinite(sigP(i.primary)) && !isSig(i.primary)).slice(0, 1).forEach(i => next.push(`${short(i.label, 18)} 관련 활동 보강`));
   if (E) next.push("차년도 성과지표 목표(안) 검토");

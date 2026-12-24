@@ -180,6 +180,7 @@ export function render() {
         <div class="edited-list">${visibleChapters.map((c, i) => `<button type="button" class="edited-item" data-act="jump-chapter-to" data-id="r-ch-${i}">${esc(c.display || c.title)}${icon("right", 14)}</button>`).join("")}</div>
       </div>` : ""}
     </div>
+    <button class="rt-btn rt-side-jump" data-act="jump-side">${icon("grid", 16)}보고서 설정</button>
     <div class="rt-sep" aria-hidden="true"></div>
     <div class="rt-group" role="group" aria-label="미리보기 크기">
       <button class="rt-btn" data-act="zoom-out" aria-label="축소" ${zoomPct <= 70 ? "disabled" : ""}>−</button>
@@ -296,6 +297,7 @@ export const actions = {
     setTimeout(() => target.classList.remove("jump-flash"), 1600);
   },
   "toggle-jump": () => { jumpOpen = !jumpOpen; helpOpen = formatOpen = false; refresh(); afterToggle(jumpOpen, POP_TRIGGER.jump); },
+  "jump-side": () => { const side = document.querySelector(".report-layout .side"); if (!side) return; side.scrollIntoView({ block: "start" }); side.querySelector("input, button, select")?.focus({ preventScroll: true }); },
   "jump-chapter-to": el => {
     const id = el.dataset.id;
     jumpOpen = false;

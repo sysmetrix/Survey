@@ -85,7 +85,7 @@ test("1명 집단이 '최고'로 나오지 않고 표·그림·발표 어디에�
   const r = run([["학년", "가 문항", "나 문항"], ...rep(24, i => [i < 12 ? "중1" : "중2", i < 12 ? 4 + i % 2 : 2 + i % 2, 3 + i % 2]), ...rep(8, i => ["중4", 2 + i % 2, 3]), ["중3", 5, 5]], { mod: role("학년", { role: "demographic" }) });
   assert.ok(r.A.cross[0].rows[0].stats.some(s => s.n === 1), "분석 결과에는 원래 집단이 남아 있어야 함");
   assert.doesNotMatch(r.text + r.deckText + JSON.stringify(r.blocks), /중3/);
-  const t = table(r, "학년에 따른 만족도");
+  const t = table(r, "학년에 따른 점수");
   assert.equal(cells(t).find(x => x[0] === MERGED_LABEL)[1], "9");
   assert.ok(t.notes.some(n => /5명 미만/.test(n)));
   assert.match(r.text, /‘중1’이 \d+\.\d+점으로 가장 높고/);
@@ -95,7 +95,7 @@ test("1명 집단이 '최고'로 나오지 않고 표·그림·발표 어디에�
 
 test("묶고 나면 비교할 집단이 없을 때는 점수 비교를 생략하고 이유를 적음", () => {
   const r = run([["성별", "가 문항", "나 문항"], ...rep(20, i => ["여", 2 + i % 2, 3 + i % 2]), ["남", 5, 5], ["남", 5, 4], ["남", 5, 5]]);
-  assert.equal(table(r, "성별에 따른 만족도"), undefined);
+  assert.equal(table(r, "성별에 따른 점수"), undefined);
   assert.match(r.text, /개인이 드러날 수 있으므로/);
   assert.ok(!r.deck.some(s => s.id === "cross-성별"));
 });
@@ -112,7 +112,7 @@ test("척도가 다른 문항의 원점수 평균은 내지 않음", () => {
   const r = run([["가", "나"], [4, 8], [5, 10], [3, 6], [4, 0]], { kpis: [{ metric: "mean", target: 4 }, { metric: "score100", target: 50 }] });
   assert.match(r.E.results[0].error, /척도 범위가 다른/);
   assert.ok(Number.isFinite(r.E.results[1].actualValue));
-  assert.equal(cells(table(r, "문항별 만족도")).at(-1)[2], "-");
+  assert.equal(cells(table(r, "문항별 점수")).at(-1)[2], "-");
   assert.match(r.text, /척도: 1~5점, 0~10점/);
 });
 

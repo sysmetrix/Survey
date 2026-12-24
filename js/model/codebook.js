@@ -1,10 +1,12 @@
 // 코드북: 열 역할·척도·영역·사전사후 짝·성과지표 연결 — 모든 분석의 기준
+import { recodeNumeric, isNoAnswer } from "./recode.js";
+import { pearson } from "../stats/correlation.js";
 import { mergeColumn } from "./carry.js";
-import { detectColumn, adoptConstantItems, REVERSE_RE, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
+import { detectColumn, adoptConstantItems, REVERSE_RE, directionOf, headerScale, harmonizeScales, harmonizePairScales, markGuessedScales, isLooseTime, parseTime, shortLabel, gridParent, isOverallHeader, normKey } from "./detect.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "./label-sets.js";
 import { DEFAULT_YEAR_SCHEME } from "./year-bucket.js";
 import { matchPrePost } from "./prepost.js";
-import { isBlank, hash, toNum } from "../core/util.js";
+import { isBlank, hash, toNum, halfWidth } from "../core/util.js";
 
 /**
  * 같은 계열 라벨(예: 동의형)을 쓰는 문항들을 모든 응답을 합쳐 한 척도로 통일
@@ -31,6 +33,64 @@ function harmonizeLabelScales(columns, dataset) {
       }
       c.labelAmbiguous = union.ambiguous;
     });
+  }
+}
+
+const CODE_OK_RE = /학년|나이|연령|횟수|회차|기수|차시|연도|년도|몇|인원|^\s*반\s*$|수\s*$/;
+/** 보기 이름 없이 번호(1·2·3)만 적힌 선택 문항 — 번호의 뜻을 모르면 보고서를 읽을 수 없다 */
+function codesOnly(det, header, vals) {
+  if (!["demographic", "single", "multi"].includes(det.role) || det.yearKind || CODE_OK_RE.test(header)) return false;
+  const v = vals.filter(x => !isBlank(x) && !isNoAnswer(x)).map(x => String(x).trim());
+  return v.length >= 3 && v.every(x => /^\d{1,2}([\s,./·]+\d{1,2})*$/.test(x));
+}
+
+/** 표기만 다른 같은 답을 비교하는 형태: '한빛고'='한빛고등학교', '십대'='10대', '남자'='남', '네'='예' */
+export function answerKey(v) {
+  const s = halfWidth(String(v)).replace(/[\s.!]/g, "").toLowerCase();
+  if (/^(남|남자|남성|남학생|남아)$/.test(s)) return "남";
+  if (/^(여|여자|여성|여학생|여아)$/.test(s)) return "여";
+  if (/^(예|네|넵|yes)$/.test(s)) return "예";
+  if (/^(아니오|아니요|아뇨|no)$/.test(s)) return "아니오";
+  if (/^[o○◯]$/.test(s)) return "o";
+  if (/^[x×✕]$/.test(s)) return "x";
+  const tens = { 십: 10, 이십: 20, 삼십: 30, 사십: 40, 오십: 50, 육십: 60 };
+  return s.replace(/^(이십|삼십|사십|오십|육십|십)대/, (_, t) => `${tens[t]}대`)
+    .replace(/초등학교|초등학생/, "초").replace(/중학교|중학생/, "중").replace(/고등학교|고등학생/, "고").replace(/^(초등|중등|고등)$/, m => m[0])
+    .replace(/^([초중고]?\d+)학년$/, "$1").replace(/^(\d+)(세|살|회|번)$/, "$1");
+}
+/** 표기만 다른 답 → 가장 많이 쓴 표기. 합칠 것이 없으면 null */
+export function sameAnswers(values) {
+  const count = new Map(), groups = new Map();
+  values.filter(v => !isBlank(v) && !(v instanceof Date) && !isNoAnswer(v)).forEach(v => { const s = String(v).trim(); count.set(s, (count.get(s) || 0) + 1); });
+  for (const s of count.keys()) { const k = answerKey(s); if (k) groups.set(k, [...(groups.get(k) || []), s]); }
+  const out = {};
+  for (const list of groups.values()) if (list.length > 1) { const [main, ...rest] = list.sort((a, b) => count.get(b) - count.get(a) || a.length - b.length); rest.forEach(s => { out[s] = main; }); }
+  return Object.keys(out).length ? out : null;
+}
+
+/** 점수 방향: 제목에 1점이 가장 좋다고 적혔거나 부정적으로 묻는 문항은 뒤집어, 높은 점수가 좋은 뜻이 되게 한다 */
+function setDirections(columns, dataset) {
+  const likert = columns.filter(c => c.role === "likert" && c.scale), dir = new Map(likert.map(c => [c, REVERSE_RE.test(c.header) ? null : directionOf(c)]));
+  // "(보기 1번과 같음)"이라고 적힌 문항은 그 번호 문항의 보기 순서를 따른다
+  for (const c of likert) { const no = c.header.match(/보기\s*(?:는\s*)?(\d+)\s*번과\s*(?:같|동일)/)?.[1], src = no && likert.find(o => o !== c && new RegExp(`^\\D{0,3}${no}\\s*[.)]`).test(o.header)); if (src && dir.get(src) === "best-first" && !dir.get(c)) dir.set(c, "best-first"); }
+  const scores = c => recodeNumeric({ ...c, missingCodes: c.missingSuggest || [], reverse: c.reverse || dir.get(c) === "best-first" }, dataset.sheets[c.sheet].rows.map(r => r[c.index])).values;
+  for (const c of likert.filter(x => dir.get(x) === "negative")) {
+    // 다른 문항이 좋을수록 이 문항도 높으면 이미 뒤집어 둔 자료일 수 있어 그대로 두고 확인을 받는다
+    const others = likert.filter(o => o !== c && o.sheet === c.sheet && dir.get(o) !== "negative" && !REVERSE_RE.test(o.header)).map(o => ({ s: scores(o), ...o.scale }));
+    if (others.length < 2) continue;
+    const own = scores(c), rest = own.map((_, i) => { const v = others.map(o => (o.s[i] === null ? null : (o.s[i] - o.min) / (o.max - o.min))).filter(x => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+    if (own.filter((v, i) => v !== null && rest[i] !== null).length >= 15 && pearson(own, rest)?.r >= 0.3) dir.set(c, "conflict");
+  }
+  // 사전·사후 짝은 같은 방향이어야 한다
+  for (const c of likert.filter(x => x.pairKey)) if (likert.some(o => o !== c && o.pairKey === c.pairKey && dir.get(o) === "conflict") && dir.get(c) === "negative") dir.set(c, "conflict");
+  for (const [c, d] of dir) {
+    if (!d) continue;
+    c.detected.direction = d;
+    if (d === "conflict") continue;
+    // 뒤집은 뒤에도 "(1매우만족~5매우불만)"이 이름에 남으면 점수를 거꾸로 읽게 된다
+    if (d === "best-first") c.label = c.label.replace(/\s*[(\[][^()[\]]*[)\]]\s*$/, m => (headerScale(m)?.bestFirst ? "" : m)) || c.label;
+    c.reverse = true;
+    c.detected.reason += d === "negative" ? " · 부정적으로 묻는 문항이라 점수를 뒤집음" : " · 제목에 낮은 번호가 좋은 뜻이라고 적혀 점수를 뒤집음";
   }
 }
 
@@ -105,7 +165,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
         role: det.role, scale: det.scale || null, labelMap: det.labelMap || null, labelSetId: det.labelSetId || null, labelAmbiguous: !!det.labelAmbiguous,
         options: det.options || null, delimiter: det.delimiter || null,
         // 헤더에 역문항 표시가 있으면 역채점 (예: "…지루했다(역문항)", "(R)")
-        reverse: det.role === "likert" && REVERSE_RE.test(header), missingCodes: [], valueLabels: null,
+        reverse: det.role === "likert" && REVERSE_RE.test(header), missingCodes: [], valueLabels: ["demographic", "single"].includes(det.role) && !det.yearKind ? sameAnswers(vals) : null,
         // 자동 판별이 찾은 결측 코드 후보(99·'잘 모르겠다' 등) — 자동 적용하지 않고 데이터 설정 화면에서 지정을 제안
         missingSuggest: det.suggestMissing?.length ? [...det.suggestMissing] : null,
         domain: gridParent(header), competency: null,
@@ -117,12 +177,18 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
         ...(det.constant !== undefined ? { constant: det.constant } : {}),
         probeKey: t?.pairKey ?? null, probeTime: t?.time ?? null,
         observedMax: nums.length ? Math.max(...nums) : undefined,
-        detected: { role: det.role, confidence: det.confidence, reason: det.reason, yearKind: det.yearKind || null, binary: !!det.binary },
+        observedTop: nums.length ? nums.filter(v => v === Math.max(...nums)).length / nums.length : undefined,
+        ...(det.scaleFixed ? { scaleFixed: true } : {}),
+        detected: { role: det.role, confidence: det.confidence, reason: det.reason, yearKind: det.yearKind || null, binary: !!det.binary, ...(codesOnly(det, header, vals) ? { codesOnly: true } : {}) },
         yearScheme: det.yearKind ? DEFAULT_YEAR_SCHEME[det.yearKind] : null,
         yearRefYear: null, // null = REF_YEAR(현재 연도) 사용
       });
     });
   });
+  // "다음 장소가 얼마나 안전하다고 느끼십니까? - 화장실"처럼 앞부분이 같은 척도 문항이 셋 이상이면 뒷부분을 이름으로 쓴다(잘리면 이름이 모두 같아진다)
+  const split = c => (c.role === "likert" && !c.domain ? c.header.match(/^(.{8,}?)\s+[-–:]\s+(.{1,60})$/s) : null), stems = new Map();
+  columns.forEach(c => { const m = split(c); if (m) stems.set(m[1], [...(stems.get(m[1]) || []), [c, m[2]]]); });
+  for (const [stem, list] of stems) if (list.length >= 3) list.forEach(([c, row]) => { c.label = shortLabel(row); c.domain = shortLabel(stem); });
   // '사전 안내가 충분했다'처럼 시점 표시로 보기 어렵고 짝도 없는 문항은 보통 문항으로 되돌린다('사전_…'처럼 표시가 분명한 문항은 그대로)
   if (responseSheets.length === 1) {
     columns.filter(c => c.probeKey && isLooseTime(c.header) && !columns.some(o => o.probeKey === c.probeKey && o.probeTime !== c.probeTime)).forEach(c => {
@@ -136,6 +202,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
   harmonizePairScales(columns);
   harmonizeLabelScales(columns, dataset);
   markGuessedScales(columns);
+  setDirections(columns, dataset);
 
   // 사전/사후 시트는 동일 문항명(pairKey)끼리 짝, 척도가 아닌 열도 sheet 기준으로 구분
   const design = inferDesign(columns, responseSheets.length);
@@ -160,7 +227,7 @@ export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
       time: c.time, isOverall: c.isOverall, yearScheme: c.yearScheme, yearRefYear: c.yearRefYear,
       scaleGuessed: !!c.scaleGuessed,
     };
-    ["observedMax", "constant", "probeKey", "probeTime", "scaleGuessed"].forEach(k => delete c[k]);
+    ["observedMax", "observedTop", "scaleFixed", "scaleDoubt", "constant", "probeKey", "probeTime", "scaleGuessed"].forEach(k => delete c[k]);
   });
 
   return {
@@ -222,6 +289,16 @@ export function lintCodebook(codebook) {
   if (hidden.length) warn.push({ level: "warn", code: "hidden-sheet", msg: `엑셀에서 숨겨 둔 시트(${hidden.map(s => `'${s.name}'`).join(", ")})를 응답으로 읽었습니다. 지난 자료나 연습용 시트가 아닌지 확인하세요.` });
   const recoded = cols.filter(c => c.role === "likert" && !c.reverse && /역\s*코딩|reverse[\s_-]*coded|recoded/i.test(c.header));
   if (recoded.length) warn.push({ level: "info", code: "recoded-header", msg: `제목에 '역코딩'이 적힌 문항 ${recoded.length}개(${recoded.slice(0, 3).map(c => c.label).join(", ")}${recoded.length > 3 ? " 등" : ""}): 파일의 점수가 이미 뒤집힌 값으로 보고 그대로 썼습니다. 아직 뒤집지 않은 값이면 그 문항의 '점수 방향 반대로'를 켜세요.` });
+  const names = list => { const all = [...new Set(list.map(c => c.label))]; return `${all.slice(0, 3).map(x => `'${x}'`).join(", ")}${all.length > 3 ? " 등" : ""}`; }, dir = (d, rev) => cols.filter(c => c.role === "likert" && c.detected?.direction === d && !!c.reverse === rev);
+  const neg = dir("negative", true), negOff = dir("negative", false), best = dir("best-first", true), odd = dir("conflict", false);
+  if (neg.length) warn.push({ level: "warn", code: "negative-item", msg: `부정적으로 묻는 문항 ${neg.length}개(${names(neg)})는 점수가 높을수록 좋은 뜻이 되도록 점수를 뒤집었습니다. 뒤집지 않으려면 그 문항의 '점수 방향 반대로'를 끄세요.` });
+  if (best.length) warn.push({ level: "warn", code: "best-first", msg: `제목에 1점이 가장 좋은 답이라고 적힌 문항 ${best.length}개(${names(best)})는 점수를 뒤집었습니다. 파일의 점수가 이미 뒤집힌 값이면 '점수 방향 반대로'를 끄세요.` });
+  if (negOff.length) warn.push({ level: "info", code: "negative-off", msg: `부정적으로 묻는 문항 ${negOff.length}개(${names(negOff)})를 뒤집지 않고 썼습니다. 점수가 높을수록 좋지 않은 뜻이면 '점수 방향 반대로'를 켜세요.` });
+  if (odd.length) warn.push({ level: "warn", code: "direction-conflict", msg: `문항 ${odd.length}개(${names(odd)})는 부정적으로 묻는 말인데 다른 문항과 점수가 같이 오르내립니다. 이미 뒤집어 둔 점수로 보고 그대로 썼으니 원래 설문지를 확인하세요.` });
+  const coded = cols.filter(c => ["demographic", "single", "multi"].includes(c.role) && c.detected?.codesOnly);
+  if (coded.length) warn.push({ level: "warn", code: "codes-only", msg: `보기가 번호로만 적힌 문항 ${coded.length}개(${names(coded)}): 보고서에도 번호로 나옵니다. 원본 파일에서 번호를 보기 이름으로 바꾼 뒤 다시 불러오세요.` });
+  const bare = cols.filter(c => c.role !== "ignore" && /^\s*\d+\s*$/.test(c.label));
+  if (bare.length) warn.push({ level: "warn", code: "number-header", msg: `제목이 번호뿐인 문항 ${bare.length}개(${names(bare)}): 문항 이름을 질문 내용으로 고치세요.` });
   const amb = cols.filter(c => c.role === "likert" && c.labelAmbiguous);
   if (amb.length) warn.push({ level: "warn", msg: `'보통' 응답이 없어 4점/5점 척도가 불분명한 문항 ${amb.length}개(${amb.slice(0, 3).map(c => c.label).join(", ")}${amb.length > 3 ? " 등" : ""}): 설문지의 보기 수를 확인하고 필요하면 척도 범위와 '보기 점수'를 고치세요.` });
   // 직원이 범위를 고친 문항(자동 추정값과 다름)은 확인된 것으로 보고 빼 준다

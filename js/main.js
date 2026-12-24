@@ -15,7 +15,7 @@ import { installStickyThead } from "./ui/sticky-thead.js";
 import { createPressGuard } from "./ui/press-guard.js";
 import { shouldRestoreViewport, captureScrollState, restoreViewport } from "./ui/scroll-preservation.js";
 import { parseDeckKey } from "./present/edit/keys.js";
-import { initHistory, trackChange, resetTracking, saveSnapshot, reportSaveFailure, undoChange, redoChange, canUndo, canRedo, resumeProject, cache as historyCache } from "./ui/history/manager.js";
+import { initHistory, trackChange, resetTracking, saveSnapshot, reportSaveFailure, undoChange, redoChange, canUndo, canRedo, resumeProject, flushPendingSave, cache as historyCache } from "./ui/history/manager.js";
 import * as load from "./ui/views/load.js";
 import { RELEASE_TAP_COUNT, hasReleaseAccess, grantReleaseAccess } from "./admin/access.js";
 import { startGuide, syncGuide, offerFirstRun } from "./ui/tutorial.js";
@@ -24,7 +24,7 @@ import { CLOUD_ENABLED } from "./auth/api.js";
 import { initTelemetry, trackEvent, installAutoFlush } from "./telemetry/track.js";
 import { loadFeatureFlags } from "./admin/flags-client.js";
 
-export const APP_VERSION = "5.63.0";
+export const APP_VERSION = "5.64.0";
 // 첫 화면(load)만 곧바로 받아오고, 나머지 화면은 실제로 들어갈 때 받아옴 — 무거운 보고서·발표 편집기 코드가
 // 서비스워커 캐시도 없는 첫 접속에서부터 앱 시작을 늦추지 않도록(모션·기능은 그대로, 첫 로딩만 가벼워짐)
 const VIEW_LOADERS = {
@@ -382,6 +382,10 @@ document.addEventListener("keydown", e => {
 });
 // 자료를 불러온 뒤 문장 수정·성과지표·되돌릴 수 있는 변경이 있으면 창을 닫기 전에 확인
 window.addEventListener("beforeunload", e => { if (!isUpdateReloading() && state.dataset && (Object.keys(state.overrides).length || state.kpis.length || canUndo())) { e.preventDefault(); e.returnValue = ""; } });
+
+// 화면을 벗어나거나 새로고침하면 기다리던 자동 저장을 바로 한다
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPendingSave(); });
+window.addEventListener("pagehide", () => { flushPendingSave(); });
 
 // 작업 내역 연동
 // 불러오기 성공 알림이 사라진 뒤에 보이도록 조금 늦춰 띄운다(오류 알림은 닫을 때까지 남음)
