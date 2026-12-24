@@ -1,6 +1,7 @@
 // 열 역할 자동 판별 — 직원이 "데이터 설정" 화면에서 검토·수정하는 초안을 만든다
 import { toNum, isBlank, halfWidth } from "../core/util.js";
-import { matchLabelSet, leadingNumber, isMissingLabel, LABEL_SETS } from "./label-sets.js";
+import { matchLabelSet, leadingNumber, normLabel, isMissingLabel, manualScaleName, LABEL_SETS } from "./label-sets.js";
+import { isGraded } from "./label-words.js";
 import { splitMulti, delimRe, pickDelimiter, unitNumber, isNoAnswer } from "./recode.js";
 
 export const ROLES = {
@@ -418,7 +419,7 @@ function detectWords(h, nonBlank, { tokens, tset, distinct, delimiter }) {
   const catLimit = n < 20 ? Math.max(2, Math.ceil(n * 0.6)) : Math.min(20, n * 0.5);
   const fixed = looksFixed(nonBlank, n), fixedTokens = looksFixed(tokens, n, 30);
   // '이유'·'좋았던 활동'처럼 주관식에 흔한 말이 있어도 보기에서 고른 답이면 주관식으로 보지 않는다
-  const open = (OPEN_RE.test(h) && !isDemogHeader(h) && !(/가장|제일/.test(h) && fixed)) || (TEXT_RE.test(h) && !(fixed || fixedTokens)), choice = isChoiceHeader(h) ? "single" : "demographic";
+  const open = (OPEN_RE.test(h) && !isDemogHeader(h) && !(/가장|제일/.test(h) && fixed)) || (TEXT_RE.test(h) && !(fixed || fixedTokens)), choice = isChoiceHeader(h) || (!isDemogHeader(h) && isGraded([...distinct].filter(v => !isMissingLabel(v)).map(normLabel))) ? "single" : "demographic";
   if (!open && distinct.size >= 2 && (distinct.size <= catLimit || fixed) && isSingleChoice(nonBlank, distinct)) return { role: choice, confidence: 0.65, reason: `범주 ${distinct.size}개(쉼표가 들어간 보기)` };
 
   // 복수응답
@@ -431,6 +432,8 @@ function detectWords(h, nonBlank, { tokens, tset, distinct, delimiter }) {
 
   const avgLen = nonBlank.reduce((s, v) => s + String(v).length, 0) / n;
   if (!open && distinct.size >= 1 && ((distinct.size <= catLimit && avgLen <= 20) || (fixed && choice === "single"))) {
+    const manual = choice === "single" && distinct.size <= 7 ? manualScaleName(nonBlank) : null;
+    if (manual) return { role: "single", confidence: 0.7, reason: `‘${manual}’의 정도를 고른 답 — 좋고 나쁨의 평가가 아니어서 비율로 싣습니다. 점수로 보려면 역할을 척도로 바꾸세요` };
     return { role: distinct.size > 1 ? choice : "demographic", confidence: DEMOG_RE.test(h) ? 0.9 : 0.7, reason: choice === "single" ? `보기에서 하나를 고른 답 ${distinct.size}가지` : `범주 ${distinct.size}개` };
   }
   if (avgLen > 5 || open) return { role: "text", confidence: 0.8, reason: `평균 ${Math.round(avgLen)}자` };

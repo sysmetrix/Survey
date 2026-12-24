@@ -18,8 +18,11 @@ function harmonizeLabelScales(columns, dataset) {
   const families = [...new Set(labeled.map(famOf).filter(Boolean))];
   for (const fam of families) {
     const group = labeled.filter(c => famOf(c) === fam);
+    // 모두 같은 척도이고 단계가 다 나왔으면 다시 맞출 것이 없다('조금 그렇다'와 '그렇다'를 문항마다 달리 쓴 5점 설문)
+    if (new Set(group.map(c => c.labelSetId)).size === 1 && group.every(c => !c.labelAmbiguous)) continue;
     const valuesOf = c => dataset.sheets[c.sheet].rows.map(r => r[c.index]).filter(v => !isBlank(v));
-    const union = matchLabelSet(group.flatMap(valuesOf), 0.8, LABEL_SETS.filter(s => s.family === fam));
+    const fine = group.some(c => c.scale.max - c.scale.min >= 5);
+    const union = matchLabelSet(group.flatMap(valuesOf), 0.8, LABEL_SETS.filter(s => s.family === fam && (fine || s.max - s.min < 5)), { mixed: !fine });
     if (!union) continue;
     group.forEach(c => {
       if (c.labelSetId !== union.set.id) {
@@ -343,6 +346,31 @@ export function lintCodebook(codebook) {
 export function choiceSuggestions(dataset, codebook) {
   return codebook.columns.filter(c => ["text", "demographic"].includes(c.role) && (c.auto?.role === c.role || c.autoWas === c.role) && codebook.responseSheets?.includes(c.sheet) && dataset.sheets[c.sheet])
     .map(c => ({ key: c.key, label: c.label, from: c.role, ...detectColumn(c.header, rawColumn(dataset, c)) })).filter(d => ["single", "multi"].includes(d.role)).map(({ key, label, from, role, options, delimiter }) => ({ key, label, from, role, options: options || null, delimiter: delimiter || null }));
+}
+
+/**
+ * 이전 버전에서 읽지 못한 말로 된 보기를 지금은 점수로 읽을 수 있는 문항. 직접 고친 역할·범위는 넣지 않는다
+ * what: "role"(비율 → 점수) | "scale"(척도 범위가 달라짐) | "labels"(점수가 비어 있던 보기를 채움)
+ */
+export function scaleSuggestions(codebook) {
+  const kind = c => {
+    const a = c.auto;
+    if (a?.role !== "likert" || !a.labelSetId || !a.labelMap) return null;
+    if (["single", "demographic", "text"].includes(c.role)) return c.autoWas === c.role ? "role" : null;
+    if (c.role !== "likert" || !c.scale || !a.scale) return null;
+    if (c.scale.min !== a.scale.min || c.scale.max !== a.scale.max) return c.scaleWas === `${c.scale.min}-${c.scale.max}` ? "scale" : null;
+    const skip = new Set((c.missingCodes || []).map(String));
+    return Object.keys(a.labelMap).some(k => c.labelMap?.[k] === undefined && !skip.has(k)) ? "labels" : null;
+  };
+  return codebook.columns.map(c => ({ key: c.key, label: c.label, what: kind(c) })).filter(x => x.what);
+}
+export function applyScaleSuggestion(c, what) {
+  const a = c.auto;
+  c.labelMap = what === "labels" ? { ...a.labelMap, ...(c.labelMap || {}) } : { ...a.labelMap };
+  if (what === "labels") return;
+  c.scale = { ...a.scale }; c.labelSetId = a.labelSetId; c.labelAmbiguous = a.labelAmbiguous;
+  if (what === "role") { c.role = "likert"; c.reverse = a.reverse; c.isOverall = a.isOverall; }
+  delete c.autoWas; delete c.scaleWas;
 }
 
 /** 원자료 열 값 */

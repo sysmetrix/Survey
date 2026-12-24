@@ -2,7 +2,7 @@
 import { state, compute, invalidate, chooseDataSheet, carryStatus, linkCarriedColumn, restartWithoutCarry } from "../store.js";
 import { pastActions } from "../past-compare.js";
 import { ROLES, normKey, multiOptions } from "../../model/detect.js";
-import { DESIGN_LABELS, rawColumn, dataSheetCandidates, isThree } from "../../model/codebook.js";
+import { DESIGN_LABELS, rawColumn, dataSheetCandidates, isThree, scaleSuggestions, applyScaleSuggestion } from "../../model/codebook.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "../../model/label-sets.js";
 import { unmappedValues, pickDelimiter } from "../../model/recode.js";
 import { YEAR_SCHEMES, DEFAULT_YEAR_SCHEME, REF_YEAR, yearToBucket } from "../../model/year-bucket.js";
@@ -108,7 +108,7 @@ function labelPanel(c, unm) {
     ${entries.some(([s]) => map[s] === undefined && !miss.has(s)) ? `<p class="small warn-text">미변환 응답이 있습니다. 각 문구에 점수를 지정하거나, 점수가 아닌 응답(모름·해당 없음 등)은 결측 처리하세요.</p>` : ""}
     ${range.length ? `<p class="small bad-text">척도 범위(${min}~${max}) 밖 값: ${range.map(u => `${esc(u.value)}(${u.n}건)`).join(", ")} — 척도 범위를 확인하세요.</p>` : ""}
     <div class="row gap wrap">
-      <label class="small">보기 세트로 채우기 <select class="in" data-change="labelset" data-key="${key}">${option("", "선택…", true)}${LABEL_SETS.map(s => option(s.id, s.name, false)).join("")}</select></label>
+      <label class="small">보기 세트로 채우기 <select class="in" data-change="labelset" data-key="${key}">${option("", "선택…", true)}${[["자주 쓰는 보기", s => !s.made], ["그 밖의 보기", s => s.made]].map(([name, pick]) => `<optgroup label="${name}">${LABEL_SETS.filter(pick).map(s => option(s.id, s.name, false)).join("")}</optgroup>`).join("")}</select></label>
       <button class="btn sm" data-act="labelmap-reverse" data-key="${key}">점수 뒤집기</button>
       <button class="btn sm" data-act="labelmap-apply-all" data-key="${key}">같은 보기를 쓰는 문항에 모두 적용</button>
       <button class="btn sm ghost" data-act="toggle-labels" data-key="${key}">닫기</button>
@@ -173,7 +173,7 @@ function autoMapLabels(c) {
   const texts = [...textResponses(c).keys()];
   if (!texts.length) return;
   const vals = rawColumn(state.dataset, c).filter(v => !isBlank(v) && !IS_NUM(String(v).trim()));
-  const ls = matchLabelSet(vals, 0.5);
+  const ls = matchLabelSet(vals, 0.5, LABEL_SETS);
   if (ls) { c.labelMap = { ...(c.labelMap || {}), ...Object.fromEntries(ls.map) }; c.scale = { min: ls.set.min, max: ls.set.max }; c.labelSetId = ls.set.id; }
   if (texts.some(t => (c.labelMap || {})[t] === undefined)) expanded = c.key;
 }
@@ -274,6 +274,9 @@ export function render() {
   const missCands = cb.columns.map(c => ({ c, codes: pendingMissing(c) })).filter(x => x.codes.length);
   const missingWarn = missCands.length ? `<li>${levelBadge("warn")} 결측 코드 후보가 있는 문항 ${missCands.length}개: ${missCands.slice(0, 4).map(x => `${esc(x.c.label)}(${x.codes.map(esc).join(", ")})`).join(", ")}${missCands.length > 4 ? " 등" : ""} — 열 설정의 <b>결측 코드</b>에 지정하세요(지정 전에는 점수로 바뀌지 않은 응답으로 보고 무응답 처리). <button class="btn sm" data-act="missing-apply-suggest">결측 코드로 지정</button></li>` : "";
   const choiceWarn = r.choiceHints.length ? `<li>${levelBadge("info")} 보기에서 고르는 문항으로 보이는 문항 ${r.choiceHints.length}개: ${r.choiceHints.slice(0, 4).map(x => `${esc(x.label)}(${ROLES[x.from]} → ${ROLES[x.role]})`).join(", ")}${r.choiceHints.length > 4 ? " 등" : ""} — 바꾸면 의견 분류나 대상별 비교 대신 보기별 비율을 싣습니다. <button class="btn sm" data-act="choice-apply">이 역할로 바꾸기</button></li>` : "";
+  const scaleHints = scaleSuggestions(cb), hintNames = what => scaleHints.filter(x => x.what === what).map(x => esc(x.label));
+  const hintLine = (what, text) => { const n = hintNames(what); return n.length ? `${text} ${n.length}개(${n.slice(0, 4).join(", ")}${n.length > 4 ? " 등" : ""})` : ""; };
+  const scaleWarn = scaleHints.length ? `<li>${levelBadge("warn")} 저장할 때와 달리 이제 보기를 점수로 읽을 수 있습니다: ${[hintLine("role", "비율로 싣던 문항"), hintLine("scale", "척도 범위가 달라지는 문항"), hintLine("labels", "일부 보기의 점수가 비어 있던 문항")].filter(Boolean).join(", ")}. 바꾸면 만족도 평균과 성과지표가 달라질 수 있습니다. <button class="btn sm" data-act="scale-apply">점수로 읽기</button></li>` : "";
   const merged = cb.columns.filter(c => ["demographic", "single"].includes(c.role) && c.valueLabels && Object.keys(c.valueLabels).length);
   const mergedNote = merged.length ? `<li>${levelBadge("info")} 표기만 다른 같은 답을 합쳐 셌습니다: ${merged.slice(0, 4).map(c => `${esc(c.label)}(${Object.entries(c.valueLabels).slice(0, 3).map(([a, b]) => `${esc(a)}→${esc(b)}`).join(", ")}${Object.keys(c.valueLabels).length > 3 ? " 등" : ""})`).join(", ")}${merged.length > 4 ? " 등" : ""}. <button class="btn sm" data-act="answers-split">따로 세기</button></li>` : "";
   const folds = cb.responseSheets.flatMap(i => state.dataset.sheets[i]?.folded || []);
@@ -400,7 +403,7 @@ export function render() {
       <div><span>분석 응답자</span><b>${sv.n}명</b></div>
     </div>
     <section class="setup-design" aria-labelledby="design-title"><div class="setup-design-head"><span class="eyebrow">조사 방식</span><h2 id="design-title">응답을 어떻게 받았나요?</h2><p>선택에 따라 사전·사후 변화 분석과 응답자 연결 방법이 달라집니다. 확실하지 않으면 ‘단일 시점 조사’로 시작하세요.</p></div><div class="design-choice-list" role="radiogroup" aria-label="조사 방식">${designChoices}</div></section>
-    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || foldNote || mergedNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${choiceWarn}${foldNote}${mergedNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
+    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || scaleWarn || foldNote || mergedNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${scaleWarn}${choiceWarn}${foldNote}${mergedNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
   </section>
 
   ${sheetCandidates.length > 1 ? `<section class="card">
@@ -676,6 +679,11 @@ export const actions = {
     const hints = compute().choiceHints;
     for (const x of hints) { const c = colByKey(x.key); c.role = x.role; delete c.autoWas; if (x.options) { c.options = x.options; c.delimiter = x.delimiter || ","; } }
     invalidate(); toast(`문항 ${hints.length}개의 역할을 바꿨습니다. Ctrl+Z로 되돌릴 수 있습니다.`, "ok", 5000); refresh();
+  },
+  "scale-apply": () => {
+    const hints = scaleSuggestions(state.codebook);
+    for (const x of hints) applyScaleSuggestion(colByKey(x.key), x.what);
+    invalidate(); toast(`문항 ${hints.length}개의 보기를 점수로 읽었습니다. Ctrl+Z로 되돌릴 수 있습니다.`, "ok", 5000); refresh();
   },
   "col-reset": el => {
     const cb = state.codebook;
