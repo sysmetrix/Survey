@@ -9,7 +9,7 @@ import { holm, benjaminiHochberg } from "../stats/adjust.js";
 import { dLabel, etaLabel, vLabel } from "../stats/effectsize.js";
 import { DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
 import { MIN_SHOWN_N } from "../narrative/small-groups.js";
-import { compositeScores, naturalOrder, score100 } from "./items.js";
+import { compositeScores, sortValues, score100 } from "./items.js";
 
 /**
  * 집단 비교 1회.
@@ -97,7 +97,7 @@ function computeCross(survey, items, domainsRes, { maxGroups, minGroupN }) {
   const totalComp = domainsRes?.total ? compositeScores(survey, survey.scales.filter(c => domainsRes.total.keys.includes(c.key))) : null;
   for (const demo of survey.demographics) {
     const g = survey.values(demo.key);
-    const names = [...new Set(g.filter(x => x !== null))].sort(naturalOrder);
+    const names = sortValues([...new Set(g.filter(x => x !== null))]);
     if (names.length < 2 || names.length > maxGroups) continue;
     const groupsOf = values => names.map(nm => values.filter((v, i) => g[i] === nm && v !== null));
     const counts = names.map(nm => g.filter(x => x === nm).length);

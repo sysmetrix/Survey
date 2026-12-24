@@ -2,6 +2,7 @@
 import { toNum, isBlank, halfWidth } from "../core/util.js";
 import { matchLabelSet, leadingNumber, normLabel, isMissingLabel, manualScaleName, LABEL_SETS } from "./label-sets.js";
 import { isGraded } from "./label-words.js";
+import { optionRanks } from "./ordinal.js";
 import { splitMulti, delimRe, pickDelimiter, unitNumber, isNoAnswer } from "./recode.js";
 
 export const ROLES = {
@@ -36,7 +37,13 @@ const NPS_RE = /추천|권하고|권할/;
 const DEMOG_RE = /^\s*(\d+[.)]\s*)?(성별|학년|연령(대)?|나이|지역|거주\s*지역|학교(급|명)?|소속|신분|구분|참여자\s*유형|유형|참여\s*(횟수|경로|기간|회차)|직업|가구\s*형태|학급|반|기수|회차|프로그램(명)?|참여\s*프로그램)\s*$/;
 /** "귀하의 학년은 무엇입니까?", "올해 참여 횟수(회)"처럼 문장으로 물은 응답자 특성 */
 const DEMOG_ASK_RE = /(성별|학년|나이|연령대?|거주지역?|거주\s*지역|학교\s*급|(참여|방문|이용)\s*(횟수|회차))\s*(은|는|이|가|을|를)?\s*($|[(\[:?？]|무엇|어떻게|어디|몇|선택|골라|고르|체크|표시|입력|적어|써)|몇\s*(번|회|살|세|학년|명|시간|차례)/;
-const isDemogHeader = h => DEMOG_RE.test(h) || (DEMOG_ASK_RE.test(h) && !/만족|도움|유익|적절|충분|수준|정도/.test(h));
+/** 가정 형편은 사업에 대한 평가가 아니라 응답자를 나누는 특성이다 */
+const WEALTH_RE = /(경제|생활)\s*(적\s*)?(수준|형편|상태|사정)|가정\s*형편|가계\s*소득|가구\s*소득/;
+/** 참여 기간·이용 빈도처럼 집단을 나누는 데 쓰는 이름 */
+const SPAN_RE = /몇\s*(년|번|회|기)|기간|횟수|빈도|경력|회차|차수|연차|나이|연령|학년|소득|경험\s*$/;
+/** 얼마나 자주 했는지를 고른 보기 — 용돈·기간의 구간은 집단을 나누는 특성으로 둔다 */
+const OFTEN_RE = /없|않|매일|자주|가끔|[주월]\s*\d/;
+const isDemogHeader = h => (WEALTH_RE.test(h) && !/만족|도움|변화|달라/.test(h)) || DEMOG_RE.test(h) || (DEMOG_ASK_RE.test(h) && !/만족|도움|유익|적절|충분|수준|정도/.test(h));
 /** 칸을 비우는 대신 적은 줄표·점 */
 const isDash = v => /^\s*[-–—.·]+\s*$/.test(String(v));
 const wordsOf = v => halfWidth(v).replace(/^\s*[(\[]?\s*[-+]?\d+(\.\d+)?\s*[)\].:]?\s*(점|회|번|명|살|세|시간|분|일|년|개|학년|급|원|%)?/, "").replace(/[\s()[\]]/g, "");
@@ -326,8 +333,9 @@ export function directionOf(col) {
   const text = note && /전혀|없|않|아니/.test(from) && /매우|아주|많이|전적|정말|동의함|그렇|항상/.test(to) && !/전혀|않|아니/.test(to) ? rest.replace(SCALE_NOTE_RE, "") : rest;
   const best = !col.labelSetId && !!hs?.bestFirst;
   // 만족도·도움·우수로 답한 문항은 문항 이름이 부정적이어도 답 자체가 좋고 나쁨을 나타낸다
-  const agree = family ? /^(agree|freq)/.test(family) : !hs?.low || /그렇|아니|아님|않|동의|자주|없|항상|낮|높|전혀|많이|심함|심하/.test(hs.low + hs.high);
-  const negative = agree && (isNegativeItem(shortLabel(text)) || isNegativeItem(gridParent(text) || ""));
+  const agree = family === "bad" || (family ? /^(agree|freq)/.test(family) : !hs?.low || /그렇|아니|아님|않|동의|자주|없|항상|낮|높|전혀|많이|심함|심하/.test(hs.low + hs.high));
+  // '전혀 불안하지 않다~매우 불안하다'는 보기 자체가 부정적이라 제목과 상관없이 뒤집는다
+  const negative = family === "bad" || agree && (isNegativeItem(shortLabel(text)) || isNegativeItem(gridParent(text) || ""));
   return best === negative ? null : best ? "best-first" : "negative";
 }
 
@@ -342,6 +350,7 @@ function detectScale(h, nonBlank) {
     // 10점 이하뿐이면 다른 척도로 답했을 수 있어 숫자로 둔다
     if (v.every(x => x !== null && x >= 0 && x <= 100) && Math.max(...v) > 10) return { role: "likert", scale: { min: 0, max: 100 }, scaleFixed: true, confidence: 0.85, reason: "제목에 적힌 척도 0~100점" };
   }
+  if (WEALTH_RE.test(h) && isDemogHeader(h) && distinct.size <= 10 && nonBlank.some(v => toNum(v) === null)) return null;
   const ls = matchLabelSet(nonBlank);
   // 숫자형
   const numsAll = nonBlank.map(toNum);
@@ -419,7 +428,7 @@ function detectWords(h, nonBlank, { tokens, tset, distinct, delimiter }) {
   const catLimit = n < 20 ? Math.max(2, Math.ceil(n * 0.6)) : Math.min(20, n * 0.5);
   const fixed = looksFixed(nonBlank, n), fixedTokens = looksFixed(tokens, n, 30);
   // '이유'·'좋았던 활동'처럼 주관식에 흔한 말이 있어도 보기에서 고른 답이면 주관식으로 보지 않는다
-  const open = (OPEN_RE.test(h) && !isDemogHeader(h) && !(/가장|제일/.test(h) && fixed)) || (TEXT_RE.test(h) && !(fixed || fixedTokens)), choice = isChoiceHeader(h) || (!isDemogHeader(h) && isGraded([...distinct].filter(v => !isMissingLabel(v)).map(normLabel))) ? "single" : "demographic";
+  const open = (OPEN_RE.test(h) && !isDemogHeader(h) && !(/가장|제일/.test(h) && fixed)) || (TEXT_RE.test(h) && !(fixed || fixedTokens)), choice = isChoiceHeader(h) || (!isDemogHeader(h) && (isGraded([...distinct].filter(v => !isMissingLabel(v)).map(normLabel)) || (!SPAN_RE.test(h) && OFTEN_RE.test([...distinct].join("\n")) && !!optionRanks([...distinct])))) ? "single" : "demographic";
   if (!open && distinct.size >= 2 && (distinct.size <= catLimit || fixed) && isSingleChoice(nonBlank, distinct)) return { role: choice, confidence: 0.65, reason: `범주 ${distinct.size}개(쉼표가 들어간 보기)` };
 
   // 복수응답

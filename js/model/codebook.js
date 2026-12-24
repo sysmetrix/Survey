@@ -87,7 +87,8 @@ function setDirections(columns, dataset) {
     const others = likert.filter(o => o !== c && o.sheet === c.sheet && dir.get(o) !== "negative" && !REVERSE_RE.test(o.header)).map(o => ({ s: scores(o), ...o.scale }));
     if (others.length < 2) continue;
     const own = scores(c);
-    if (relation(own, restMean(others, own.length), 15) >= 0.3) dir.set(c, "conflict");
+    // "매우 불안하다"처럼 답 자체가 부정적이면 다른 문항과의 관계와 상관없이 뒤집는다
+    if (!/^bad(_3|\d)$/.test(c.labelSetId || "") && relation(own, restMean(others, own.length), 15) >= 0.3) dir.set(c, "conflict");
   }
   // 사전에 없는 말로 부정적으로 물었을 수 있다: 다른 문항이 좋을수록 이 문항만 뚜렷하게 낮으면 뒤집지는 않고 확인을 받는다
   for (const sheet of new Set(likert.map(c => c.sheet))) {

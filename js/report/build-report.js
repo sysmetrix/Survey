@@ -11,7 +11,7 @@ import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
 import { kpiDigits, METRICS, shownRate, kpiRateText, targetText } from "../evaluation/kpi.js";
-import { choiceItems, score100, currentNps, npsTimeTag, npsHeadline, bandNote } from "../analysis/items.js";
+import { choiceItems, inScaleOrder, score100, currentNps, npsTimeTag, npsHeadline, bandNote } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
 import { koDate, round } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
@@ -33,7 +33,7 @@ const SHOWN_LABELS = {
   agree_3: ["그렇지 않다", "보통", "그렇다"], satis_3: ["불만족", "보통", "만족"], help_3: ["도움이 되지 않았다", "보통", "도움이 되었다"], quality_3: ["미흡", "보통", "우수"], need_3: ["필요 없다", "보통", "필요하다"],
   mood_3: ["별로", "보통", "좋음"], taste_3: ["맛없다", "보통", "맛있다"], fun_3: ["재미없다", "보통", "재미있다"],
   mood5: ["매우 별로", "별로", "보통", "좋음", "매우 좋음"], taste5: ["매우 맛없다", "맛없다", "보통", "맛있다", "매우 맛있다"], fun5: ["매우 재미없다", "재미없다", "보통", "재미있다", "매우 재미있다"],
-  freq4: ["전혀 없다", "가끔", "자주", "항상"], agree6: ["전혀 그렇지 않다", "그렇지 않다", "약간 그렇지 않다", "약간 그렇다", "그렇다", "매우 그렇다"], satis6: ["매우 불만족", "불만족", "약간 불만족", "약간 만족", "만족", "매우 만족"],
+  freq4: ["전혀 없다", "가끔", "자주", "항상"], freq4n: ["그런 적이 없다", "한두 번", "가끔", "자주"], agree6: ["전혀 그렇지 않다", "그렇지 않다", "약간 그렇지 않다", "약간 그렇다", "그렇다", "매우 그렇다"], satis6: ["매우 불만족", "불만족", "약간 불만족", "약간 만족", "만족", "매우 만족"],
   freq5: ["전혀 없다", "거의 없다", "가끔", "자주", "항상"],
   agree4_en: ["Strongly disagree", "Disagree", "Agree", "Strongly agree"],
   agree5_en: ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"],
@@ -485,9 +485,9 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top?.n);
       push(H(2, m.label));
       if (top) bullets([B(`${m.one ? "single" : "multi"}.${m.key}`, 1, tied.length > 1 && tied.length === m.options.length ? `${tied.length}개 항목이 ${f1(top.pct)}%(${top.n}명)로 같음` : `${m.options.some(o => o.other && o.n > top.n) ? "기타를 제외하면 " : ""}${josa(topNames(named, o => String(o.n), o => q(o.option), "항목"), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%(${top.n}명)로 가장 많${m.one ? "음" : "이 선택됨"}`)]);
-      push({ type: "table", caption: `${m.label}${m.one ? "" : "(복수응답)"}`, unit: "(단위: 명, %)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }], rows: [[cellH("항목"), cellH("응답 수"), cellH("비율")], ...m.options.map(o => [{ text: o.option, align: "LEFT" }, String(o.n), f1(o.pct)])],
+      push({ type: "table", caption: `${m.label}${m.one ? "" : "(복수응답)"}`, unit: "(단위: 명, %)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }], rows: [[cellH("항목"), cellH("응답 수"), cellH("비율")], ...inScaleOrder(m).map(o => [{ text: o.option, align: "LEFT" }, String(o.n), f1(o.pct)])],
         notes: [`주: 비율의 분모는 해당 문항 응답자 ${m.answered}명${m.one ? "" : "(복수응답으로 합계가 100%를 넘을 수 있음)"}`, m.merged && `주: 직접 쓴 답과 한두 명만 고른 항목 ${m.merged}가지는 개인이 드러나지 않도록 ‘기타’로 묶음`].filter(Boolean) });
-      if (named.length >= 3) push({ type: "figure", caption: `${m.label} 응답 비율`, chart: { kind: "hbar", data: m.options.slice(0, 12).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, unit: "%", valueFmt: f1 } } });
+      if (named.length >= 3) push({ type: "figure", caption: `${m.label} 응답 비율`, chart: { kind: "hbar", data: inScaleOrder(m).slice(0, 12).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, unit: "%", valueFmt: f1 } } });
     });
   }
 

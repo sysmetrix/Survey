@@ -1,6 +1,6 @@
 // 응답자 대표성 체크 — 담당자가 모집단 비율(예: 전체 대상자 성비)을 선택 입력하면
 // 실제 응답자 분포와 비교해 편차를 보여준다. 입력이 없으면 계산하지 않는다(강제 아님).
-import { naturalOrder } from "./items.js";
+import { sortValues } from "./items.js";
 import { displayParts, MERGED_LABEL } from "../narrative/small-groups.js";
 
 /**
@@ -13,7 +13,7 @@ export function representativenessCheck(survey, columns) {
   return targets.map(c => {
     const vals = survey.values(c.key).filter(v => v !== null);
     const n = vals.length;
-    const names = [...new Set([...vals.map(String), ...Object.keys(c.popPct)])].sort(naturalOrder);
+    const names = sortValues([...new Set([...vals.map(String), ...Object.keys(c.popPct)])]);
     const rows = names.map(name => {
       const obs = vals.filter(v => String(v) === name).length;
       const observedPct = n ? (obs / n) * 100 : NaN;
