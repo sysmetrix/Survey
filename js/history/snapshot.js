@@ -19,6 +19,7 @@ export function captureEditable(state) {
     deckOverrides: state.deckOverrides || { bySlide: {}, customSlides: {} },
     deckOrder: state.deckOrder || null,
     excludeStraight: !!state.excludeStraight,
+    ...(state.past ? { past: state.past } : {}),
     settings: Object.fromEntries(SETTINGS_KEYS.filter(k => s[k] !== undefined).map(k => [k, s[k]])),
   }));
 }
@@ -100,6 +101,7 @@ export function diffEditable(older, newer) {
     if (!same(ca.pairing?.confirmed, cbk.pairing?.confirmed)) add("데이터 설정", "사전·사후 매칭 확정 변경");
   }
   if (!!a.excludeStraight !== !!b.excludeStraight) add("데이터 설정", `불성실 응답 ${b.excludeStraight ? "제외" : "포함"}`);
+  if (!same(a.past, b.past)) add("데이터 설정", b.past ? `지난 조사 비교: ${q(short(b.past.name))}` : "지난 조사 비교 뺌");
 
   const ka = new Map((a.kpis || []).map(k => [k.id, k])), kb = new Map((b.kpis || []).map(k => [k.id, k]));
   for (const [id, k] of kb) {

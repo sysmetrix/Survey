@@ -10,7 +10,11 @@ export const ZERO_VARIANCE = "검정 불가(분산 0)";
 export function welchT(x, y) {
   const n1 = x.length, n2 = y.length;
   if (n1 < 2 || n2 < 2) return null;
-  const m1 = mean(x), m2 = mean(y), v1 = variance(x), v2 = variance(y);
+  return welchFromStats(n1, mean(x), variance(x), n2, mean(y), variance(y));
+}
+/** 원자료 없이 인원·평균·분산만으로 계산하는 Welch t (1 − 2) */
+export function welchFromStats(n1, m1, v1, n2, m2, v2) {
+  if (n1 < 2 || n2 < 2) return null;
   const se2 = v1 / n1 + v2 / n2;
   const diff = m1 - m2;
   if (!(se2 > 0)) {

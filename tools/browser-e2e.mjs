@@ -280,6 +280,15 @@ try {
   await evaluate(`(() => { const s = document.querySelector('[data-change="carry-link"]'); s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`import('./js/ui/store.js') && document.querySelectorAll('.carry-missing li').length === ${carry.missing - 1}`);
   results.push(`같은 설문·새 자료 이어받기 OK (이어짐 ${carry.exact} · 누락 ${carry.missing} · 추가 ${carry.added}, 직접 잇기 확인)`);
+  // 지난 결과와 비교: 원자료 없이 집계값만 남고, 분석 결과·발표에 비교가 들어간다
+  await evaluate(`document.querySelector('[data-act="past-carry"]').click()`);
+  await waitFor(`!!document.querySelector('.carry-card [data-act="goto"][data-to="dash"]')`);
+  await evaluate(`document.querySelector('.carry-card [data-act="goto"][data-to="dash"]').click()`);
+  await waitFor(`document.querySelector('.tab.on')?.dataset.sub === '지난 조사와 비교' && !!document.querySelector('.paper.view table')`);
+  await shot("5c-past-compare");
+  const past = await evaluate(`(async () => { const m = await import('./js/ui/store.js'), r = m.compute().past; return { rows: r.rows.length, raw: JSON.stringify(m.state.past).includes('"rows"'), slide: m.deckSlides().some(s => s.id === 'past') }; })()`, true);
+  if (!past.rows || past.raw || !past.slide) throw new Error(`지난 조사 비교가 예상과 다름 ${JSON.stringify(past)}`);
+  results.push(`지난 조사와 비교 OK (문항 ${past.rows}개, 집계값만 저장, 발표 슬라이드 포함)`);
 
   }
 

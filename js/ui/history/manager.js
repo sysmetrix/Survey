@@ -163,7 +163,16 @@ export async function projectForCarry(projectId) {
   const latest = (await historyDb.listSnapshots(projectId)).find(s => s.data?.codebook);
   if (!latest) throw new Error("이어받을 설정이 없습니다");
   const p = cache.projects.find(x => x.id === projectId);
-  return { name: p?.name || latest.summary?.fileName || "지난 작업", project: toProject(latest) };
+  return { name: p?.name || latest.summary?.fileName || "지난 작업", project: toProject(latest), projectId };
+}
+
+/** 지난 작업의 응답 자료와 설정 — 비교용으로 읽기만 하고 지금 작업은 바꾸지 않는다 */
+export async function readPastWork(projectId) {
+  const snaps = await historyDb.listSnapshots(projectId), latest = snaps.find(s => s.data?.codebook);
+  const raw = latest && rawDataFor(latest, snaps);
+  if (!raw || raw.dataEnc.v !== 2) throw new Error("이 작업에는 바로 열 수 있는 응답 자료가 없습니다. ‘지난 응답 파일 고르기’로 엑셀 파일을 직접 골라 주세요");
+  const p = cache.projects.find(x => x.id === projectId);
+  return { name: p?.name || latest.summary?.fileName || "", dataset: await decryptLocalJson(raw.dataEnc), codebook: latest.data.codebook };
 }
 
 export const listSnapshots = id => historyDb.listSnapshots(id);
@@ -221,7 +230,7 @@ const toProject = snap => ({
   app: "survey-v5", schema: 1,
   settings: snap.data.settings, codebook: snap.data.codebook, logicModel: snap.data.logicModel, kpis: snap.data.kpis,
   report: { overrides: snap.data.overrides, overrideBase: snap.data.overrideBase, hidden: snap.data.hidden, hiddenChapters: snap.data.hiddenChapters },
-  present: { hidden: snap.data.deckHidden, overrides: snap.data.deckOverrides, order: snap.data.deckOrder }, excludeStraight: snap.data.excludeStraight,
+  present: { hidden: snap.data.deckHidden, overrides: snap.data.deckOverrides, order: snap.data.deckOrder }, excludeStraight: snap.data.excludeStraight, past: snap.data.past,
 });
 
 /**

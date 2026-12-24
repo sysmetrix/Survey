@@ -7,6 +7,7 @@ import { alphaLabel } from "../../stats/effectsize.js";
 import { ROLES } from "../../model/detect.js";
 import { DESIGN_LABELS } from "../../model/codebook.js";
 import { maskPII } from "../../core/util.js";
+import { pastCard, pastActions } from "../past-compare.js";
 import { esc, option } from "../util.js";
 import { go, refresh } from "../router.js";
 import { icon } from "../icons.js";
@@ -124,13 +125,17 @@ export function render({ sub }) {
   </div>
   ${isFeatureOn("statsTrustBadge") ? `<p class="small muted row gap" style="margin-top:-6px;align-items:center">${icon("shield", 13)} 통계 방법: R 기준값 대비 검증 · 다중비교 Holm 보정(본문 유의성 판단 기준) · 효과크기 병기 <button class="btn sm ghost" data-act="goto" data-to="dash" data-sub="${esc("[부록] 세부 분석표")}">산식·전체 검정 결과 보기</button>${isAdminPreview("statsTrustBadge") ? '<span class="badge muted">관리자 미리보기</span>' : ""}</p>` : ""}
   ${cards(r)}
+  ${state.past ? pastCard() : ""}
+
   <section class="card">
     <nav class="tabs tabs-wrap" aria-label="분석 장">${tabs.map(t => `<button class="tab${t.key === cur.key ? " on" : ""}" ${t.key === cur.key ? 'aria-current="page"' : ""} data-act="goto" data-to="dash" data-sub="${esc(t.key)}">${esc(t.title)}</button>`).join("")}</nav>
     <div class="tabbody">${body}</div>
-  </section>`;
+  </section>
+  ${state.past ? "" : pastCard()}`;
 }
 
 export const actions = {
+  ...pastActions,
   "tx-col": el => { textFilter.col = el.value; refresh(); },
   "tx-type-set": el => { textFilter.type = el.dataset.type; refresh(); },
   "tx-q": el => { textFilter.q = el.value.trim(); refresh(); },

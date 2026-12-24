@@ -1,0 +1,94 @@
+// 지난 조사와 비교: 집계값만 저장하고, 제목·척도가 같은 문항만 견주며, 보고서·발표·되돌리기에 이어진다
+import test from "node:test";
+import assert from "node:assert/strict";
+import { pastSummary, comparePast, cleanPast } from "../../js/analysis/past-compare.js";
+import { buildCodebook, lintCodebook } from "../../js/model/codebook.js";
+import { buildSurvey } from "../../js/model/survey.js";
+import { analyzeSurvey } from "../../js/analysis/run.js";
+import { welchT } from "../../js/stats/ttest.js";
+import { matchPrePost } from "../../js/model/prepost.js";
+import { state, loadDataset, compute, reportBlocks, deckSlides, applyEditable } from "../../js/ui/store.js";
+import { captureEditable, diffEditable } from "../../js/history/snapshot.js";
+import { projectToJson, parseProject, prepareCarryOver } from "../../js/io/project.js";
+
+const H = ["성별", "1. 내용이 만족스러웠다", "2. 강사가 만족스러웠다", "3. 전반적으로 만족한다", "추천 의향(0~10)"];
+const rowsOf = (n, base, seed) => Array.from({ length: n }, (_, i) => { const v = k => Math.max(1, Math.min(5, base + ((i * k + seed) % 3) - 1)); return [i % 2 ? "남" : "여", v(2), v(5), v(7), (i * 3 + seed) % 11]; });
+const data = (rows, headers = H, name = "올해.xlsx") => ({ fileName: name, sheets: [{ name: "응답", headers, rows }] });
+const run = ds => { const cb = buildCodebook(ds); return { cb, A: analyzeSurvey(buildSurvey(ds, cb)) }; };
+const NOW = data(rowsOf(40, 4, 1)), LAST = data(rowsOf(36, 3, 2), ["성별", "1. 내용이 만족스러웠다", "Q2. 강사가  만족스러웠다", "3. 전반적으로 만족한다", "추천 의향(0~10)"], "작년.xlsx");
+
+test("원자료로 낸 Welch 결과와 집계값으로 낸 결과가 같다", () => {
+  const { cb, A } = run(NOW), past = pastSummary(LAST, cb, { name: "작년" }), r = comparePast(A, past, cb);
+  assert.equal(r.rows.length, 3, "번호·띄어쓰기만 다른 문항도 잇는다");
+  const row = r.rows.find(x => x.label.includes("내용")), w = welchT(NOW.sheets[0].rows.map(x => x[1]), LAST.sheets[0].rows.map(x => x[1]));
+  assert.ok(Math.abs(row.p - w.p) < 1e-12);
+  assert.ok(Math.abs(row.ci100[0] - w.ci[0] / 4 * 100) < 1e-9);
+  assert.ok(Math.abs(row.diff100 - w.diff / 4 * 100) < 1e-9);
+  assert.ok(row.pAdj >= row.p);
+  assert.equal(r.rows.find(x => x.overall).pAdj, r.rows.find(x => x.overall).p);
+  assert.equal(r.nps.length, 1);
+});
+
+test("저장하는 값에 응답 원자료가 없고 5명 미만 문항은 빠진다", () => {
+  const past = pastSummary(LAST, run(NOW).cb, { name: "작년" });
+  assert.deepEqual(Object.keys(past).sort(), ["excludeStraight", "fileName", "items", "n", "name", "nps", "v"]);
+  assert.ok(past.items.every(i => !Object.values(i).some(v => typeof v === "object")));
+  const few = data(rowsOf(36, 3, 2).map((r, i) => (i > 3 ? [r[0], null, ...r.slice(2)] : r)));
+  assert.ok(!pastSummary(few, run(NOW).cb).items.some(i => i.label.includes("내용")));
+});
+
+test("척도가 다르거나 제목이 겹치는 문항은 비교하지 않는다", () => {
+  const { cb, A } = run(NOW), past = pastSummary(LAST, run(NOW).cb);
+  past.items[0].max = 7;
+  assert.deepEqual(comparePast(A, past, cb).mismatch.length, 1);
+  const seven = data(rowsOf(36, 3, 2).map(r => [r[0], 1 + (r[1] * 3) % 7, ...r.slice(2)]));   // 지금 설정(5점)으로 읽으면 6·7점이 벗어난다
+  const p7 = pastSummary(seven, cb);
+  assert.ok(comparePast(A, p7, cb).mismatch.some(x => x.includes("내용")));
+  const twice = structuredClone(pastSummary(LAST, run(NOW).cb));
+  twice.items.push({ ...twice.items[0] });
+  assert.ok(!comparePast(A, twice, cb).rows.some(r => r.label.includes("내용")));
+});
+
+test("직접 이은 문항은 이번 제목으로 견준다", () => {
+  const old = data(LAST.sheets[0].rows, ["성별", "프로그램 구성은 어땠나요", ...H.slice(2)]), { cb, A } = run(NOW), has = p => comparePast(A, p, cb).rows.some(r => r.label.includes("내용"));
+  assert.ok(!has(pastSummary(old, cb)));
+  assert.ok(has(pastSummary(old, cb, { links: [{ sheet: 0, index: 1, header: H[1] }] })));
+  assert.equal(old.sheets[0].headers[1], "프로그램 구성은 어땠나요", "지난 자료 자체는 바꾸지 않음");
+});
+
+test("보고서·발표에 들어가고, 저장·되돌리기·이어받기를 거친다", () => {
+  loadDataset(NOW);
+  const text = () => JSON.stringify(reportBlocks());
+  assert.doesNotMatch(text(), /지난 조사와 비교/);
+  const before = captureEditable(state);
+  assert.ok(!("past" in before));
+  state.past = pastSummary(LAST, state.codebook, { name: "작년 조사" }); state.dirty = true;
+  assert.match(text(), /지난 조사와 비교/);
+  assert.match(text(), /사업의 효과로 단정할 수 없음/);
+  assert.ok(deckSlides().some(s => s.id === "past"));
+  assert.equal(compute().past.nPast, 36);
+  const after = captureEditable(state), saved = parseProject(projectToJson(state));
+  assert.deepEqual(cleanPast(saved.past), state.past);
+  assert.match(JSON.stringify(diffEditable(before, after)), /지난 조사 비교: ‘작년 조사’/);
+  assert.equal(prepareCarryOver(saved).past, undefined, "지난 작업의 비교 대상은 새 작업으로 넘기지 않음");
+  applyEditable(before); assert.equal(state.past, null);
+  applyEditable(after); assert.equal(state.past.name, "작년 조사");
+  loadDataset(LAST); assert.equal(state.past, null, "다른 설문을 열면 비교를 비움");
+});
+
+test("형식이 이상한 저장값은 버린다", () => {
+  assert.equal(cleanPast({ items: "x" }), null);
+  assert.deepEqual(cleanPast({ items: [{ n: 2, mean: 3, min: 1, max: 5 }, null, { n: 9, mean: "3", min: 1, max: 5 }], nps: 3 }).items, []);
+});
+
+test("확인 안내: 숨긴 시트·역코딩 제목·앞자리 0", () => {
+  const ds = data(rowsOf(30, 4, 1), ["성별", "1. 내용이 지루했다(역코딩)", ...H.slice(2)]);
+  ds.sheets[0].hidden = true;
+  const codes = lintCodebook(buildCodebook(ds)).map(w => w.code);
+  assert.ok(codes.includes("hidden-sheet") && codes.includes("recoded-header"));
+  const pp = { fileName: "p.xlsx", sheets: [{ name: "사전", headers: ["ID", "자신감"], rows: [["007", 3], ["012", 4], ["A1", 2]] }, { name: "사후", headers: ["ID", "자신감"], rows: [[7, 4], [12, 5], ["A1", 3]] }] };
+  const cb = buildCodebook(pp); cb.design = "prepost-sheets"; cb.pairing.idKeys = [cb.columns.find(c => c.sheet === 0 && c.header === "ID").key, cb.columns.find(c => c.sheet === 1 && c.header === "ID").key];
+  const m = matchPrePost(pp, cb);
+  assert.equal(m.pairs.length, 1, "자동으로 잇지 않는다");
+  assert.equal(m.candidates.filter(c => /앞자리 0/.test(c.reason)).length, 2);
+});

@@ -113,10 +113,10 @@ export function parseCsv(bytes, fileName, Papa) {
 /** XLSX/XLS 바이트 파싱 (모든 시트) */
 export function parseWorkbook(bytes, fileName, XLSX) {
   const wb = XLSX.read(bytes, { type: "array", cellDates: true, dense: false });
-  const sheets = wb.SheetNames.map(name => {
+  const sheets = wb.SheetNames.map((name, i) => {
     const ws = wb.Sheets[name];
     const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true, blankrows: false });
-    return matrixToSheet(name, matrix);
+    return { ...matrixToSheet(name, matrix), ...(wb.Workbook?.Sheets?.[i]?.Hidden ? { hidden: true } : {}) };
   }).filter(s => s.headers.length);
   return { fileName, source: detectSource(sheets), sheets };
 }
