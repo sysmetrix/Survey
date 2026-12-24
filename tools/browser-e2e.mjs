@@ -2,6 +2,7 @@
 //   → 어두운 화면·툴팁 → 발표 모드(키보드·개요·노트·PDF) → 모바일 폭 → PWA(서비스워커·오프라인)
 // 사전 조건: python -m http.server 8000 (저장소 루트)
 // 사용: node tools/browser-e2e.mjs [샘플파일명]
+//   --a11y 는 접근성 자동 검사만 실행(기본 실행에는 들어가지 않음).
 //   E2E_PART=core|present|pwa|guided|a11y 로 한 구간만 실행(구간끼리 독립). 여러 구간을 동시에 돌릴 때는 E2E_CDP_PORT 를 서로 다르게 준다.
 import { spawn, execFile } from "node:child_process";
 import { mkdir, readFile, writeFile, mkdtemp } from "node:fs/promises";
@@ -10,7 +11,7 @@ import { join } from "node:path";
 import { browserPath } from "./lib/rasterize.mjs";
 
 const BASE = process.env.E2E_BASE || "http://127.0.0.1:8000/index.html";
-const SAMPLE = process.argv[2] || "2026_진로탐색_사전사후.xlsx";
+const SAMPLE = process.argv.slice(2).find(a => !a.startsWith("--")) || "2026_진로탐색_사전사후.xlsx";
 const PORT = Number(process.env.E2E_CDP_PORT || 9333);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 await mkdir("out/browser", { recursive: true });
@@ -88,9 +89,9 @@ const press = async code => {
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 };
 const results = [];
-const PARTS = ["core", "present", "pwa", "guided", "a11y"], ONLY = process.env.E2E_PART || "";
+const PARTS = ["core", "present", "pwa", "guided", "a11y"], ONLY = process.env.E2E_PART || (process.argv.includes("--a11y") ? "a11y" : "");
 if (ONLY && !PARTS.includes(ONLY)) { ws.close(); await killBrowserTree(); throw new Error(`E2E_PART 는 ${PARTS.join("·")} 중 하나`); }
-const part = name => !ONLY || ONLY === name;
+const part = name => (ONLY ? ONLY === name : name !== "a11y"); // 접근성 구간은 앞 구간의 설정이 섞이지 않게 따로 실행
 
 try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
@@ -445,6 +446,10 @@ try {
   const screens = [["load", ".sample"], ["setup", ".setup-workspace"], ["business", ".quick-kpis"], ["dash", ".cards"], ["dash/사전·사후 성과 변화", ".paper"], ["dash/__quality", ".tbl"], ["dash/__text", "main"], ["report", "#reportPaper"], ["history", ".timeline"], ["settings", "main"], ["references", "main"], ["updates", "main"], ["present/2", ".p-stage .slide"]];
   const found = new Map();
   await evaluate(`${axe};0`);
+  const check = async (route, theme, width) => {
+    const list = await evaluate(`axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"], resultTypes: ["violations"] }).then(r => r.violations.flatMap(v => v.nodes.map(n => ({ id: v.id, help: v.help, at: n.target.join(" "), html: n.html.slice(0, 140) }))))`, true);
+    list.forEach(v => { const k = `${v.id} ${v.at}`; if (!found.has(k)) found.set(k, `${v.id} — ${v.help}\n    ${theme} ${width}px #/${route} ${v.at}\n    ${v.html}`); });
+  };
   for (const [theme, width, mobile] of [["light", 1400, false], ["dark", 1400, false], ["light", 390, true], ["dark", 390, true]]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width, height: mobile ? 844 : 1000, deviceScaleFactor: 1, mobile });
     await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: "reduce" }] });
@@ -452,12 +457,18 @@ try {
       await evaluate(`location.hash = ${JSON.stringify(`#/${route}`)}`);
       await waitFor(`!!document.querySelector(${JSON.stringify(sel)})`);
       await sleep(350);
-      const list = await evaluate(`axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"], resultTypes: ["violations"] }).then(r => r.violations.flatMap(v => v.nodes.map(n => ({ id: v.id, help: v.help, at: n.target.join(" "), html: n.html.slice(0, 140) }))))`, true);
-      list.forEach(v => { const k = `${v.id} ${v.at}`; if (!found.has(k)) found.set(k, `${v.id} — ${v.help}\n    ${theme} ${width}px #/${route} ${v.at}\n    ${v.html}`); });
+      await check(route, theme, width);
     }
   }
+  // 측정도구 기능을 켠 성과지표 화면(카드형 설정)
+  await evaluate(`location.hash = '#/settings'`);
+  await waitFor(`!!document.querySelector('[data-change="local-feature"][data-id="measurement"]')`);
+  await evaluate(`document.querySelector('[data-change="local-feature"][data-id="measurement"]').click(); location.hash = '#/business'`);
+  await waitFor(`!!document.querySelector('[data-change="kpi-purpose"]')`);
+  await sleep(350);
+  await check("business(측정도구)", "dark", 390);
   if (found.size) throw new Error(`접근성 위반 ${found.size}건\n  ${[...found.values()].slice(0, 25).join("\n  ")}`);
-  results.push(`접근성 자동 검사: 화면 ${screens.length}개 × 폭·밝기 4가지 위반 0건`);
+  results.push(`접근성 자동 검사: 화면 ${screens.length}개 × 폭·밝기 4가지 + 측정도구 화면 위반 0건`);
   }
 
   console.log(results.map(r => `OK ${r}`).join("\n"));

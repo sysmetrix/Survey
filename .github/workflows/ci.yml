@@ -38,6 +38,10 @@ jobs:
         env:
           E2E_BROWSER_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: npm run e2e
+      - name: 접근성 자동 검사
+        env:
+          E2E_BROWSER_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: npm run e2e:a11y
       - name: 실패 시 화면·PDF·HWPX 산출물 업로드
         if: failure()
         uses: actions/upload-artifact@v7

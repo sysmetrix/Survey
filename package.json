@@ -19,7 +19,8 @@
     "build:sw": "node tools/build-sw.mjs",
     "icons": "node tools/make-icons.mjs",
     "og": "node tools/make-og-image.mjs",
-    "e2e": "node tools/browser-e2e.mjs"
+    "e2e": "node tools/browser-e2e.mjs",
+    "e2e:a11y": "node tools/browser-e2e.mjs --a11y"
   },
   "devDependencies": {
     "@xmldom/xmldom": "^0.8.10",
