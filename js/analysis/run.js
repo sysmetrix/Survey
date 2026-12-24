@@ -35,11 +35,13 @@ export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact
     if (reg && reg.n >= nonOverall.length + 10) regression = { dependent: overallItem.label, ...reg };
     const pts = nonOverall.map(it => {
       const r = pearson(survey.values(it.key), survey.values(overallItem.key));
-      return { key: it.key, label: it.label, performance: it.score100, importance: r ? r.r : NaN };
+      return { key: it.key, label: it.label, performance: it.score100, importance: r ? r.r : NaN, p: r ? r.p : NaN };
     }).filter(p => Number.isFinite(p.importance) && Number.isFinite(p.performance));
     if (pts.length >= 3) {
       const mP = mean(pts.map(p => p.performance)), mI = mean(pts.map(p => p.importance));
       pts.forEach(p => {
+        // 중요도(상관)가 상대적으로 높아도 관련이 통계적으로 확인되지 않으면 우선순위를 말하지 않는다
+        if (p.importance >= mI && !(p.importance > 0 && p.p < 0.05)) { p.quadrant = "판단 보류"; return; }
         p.quadrant = p.importance >= mI ? (p.performance >= mP ? "유지·강화" : "집중 개선") : (p.performance >= mP ? "과잉 투자 점검" : "점진 개선");
       });
       ipa = { points: pts, meanPerformance: mP, meanImportance: mI, importanceMethod: `${josa(`‘${overallItem.label}’`, "과")}의 상관계수(도출 중요도)` };

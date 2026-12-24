@@ -73,6 +73,11 @@ export function displayCross(c, toScore = null) {
     groups, cells, merged: plan.merged, omitted: plan.omitted,
     /** 이름을 붙여 순위를 말할 수 있는 집단(기타·가린 칸 제외), 높은 순 */
     ranked: row => cells(row).filter(x => !x.merged && Number.isFinite(x.value)).sort((a, b) => b.value - a.value),
+    /** 이름 붙인 집단끼리의 '가장 높음·낮음'이 묶거나 가린 집단까지 넣으면 달라질 수 있을 때 덧붙일 말 */
+    rankNote: row => {
+      const all = cells(row), named = all.filter(x => !x.merged && Number.isFinite(x.value)).map(x => x.value);
+      return named.length && all.some(x => x.hidden || (x.merged && Number.isFinite(x.value) && (x.value > Math.max(...named) || x.value < Math.min(...named)))) ? "(5명 미만 집단 제외)" : "";
+    },
     /** 묶었을 때는 평균차 신뢰구간의 가운데 값으로 원래 집단 점수를 역산할 수 있어 구간을 뺌 */
     shownTest: test => (test && plan.merged ? { ...test, ci: null } : test),
     notes: rows => [plan.merged && MERGE_NOTE, plan.merged && "검정은 묶기 전 집단으로 계산함", rows.some(r => cells(r).some(x => x.hidden)) && "유효 응답이 5명 미만이거나 뺄셈으로 알 수 있는 칸은 ‘-’로 표시함"].filter(Boolean),

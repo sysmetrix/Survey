@@ -87,7 +87,8 @@ export function loadDataset(dataset, project = null, { carry = false } = {}) {
     state.kpis = biz.kpis || [];
     state.overrides = {}; state.hidden = []; state.hiddenChapters = []; state.deckHidden = []; state.overrideBase = {};
     state.deckOverrides = { bySlide: {}, customSlides: {} }; state.deckOrder = null;
-    state.settings.reportTitle = "";
+    state.settings.reportTitle = ""; state.settings.date = koDate();
+    state.excludeStraight = false;   // 앞 설문에서 켠 '불성실 응답 제외'가 새 설문에 조용히 이어지지 않게
   }
   invalidate();
   return note;
@@ -98,7 +99,7 @@ export function loadCarried(dataset, { name = "", project }) {
   const p = prepareCarryOver(project);
   if (!p.codebook) throw new Error("이어받을 문항 설정이 없습니다");
   const kpiRefs = Object.fromEntries((p.kpis || []).map(k => [k.id, k.targetRef]));
-  applyProject(p);
+  applyProjectState(p);
   state.pendingProject = null;
   loadDataset(dataset, p, { carry: true });
   state.codebook.batch = Date.now().toString(36);
@@ -121,7 +122,6 @@ export function linkCarriedColumn(savedKey, freshKey) {
 /** 이어받은 설정을 버리고 지금 파일을 처음부터 다시 판별 */
 export function restartWithoutCarry() {
   const batch = state.codebook?.batch;
-  state.excludeStraight = false;
   loadDataset(state.dataset);
   if (batch) state.codebook.batch = batch;   // 열 구성이 같은 지난 작업에 섞이지 않게 별도 작업으로 유지
 }
@@ -176,8 +176,13 @@ export function applyEditable(e) {
   invalidate();
 }
 
-/** 프로젝트 적용 (원자료 포함 시 데이터도 복원) */
+/** 프로젝트 적용. 원자료가 없는 설정 파일은 응답 파일이 열릴 때까지 기다리게만 하고, 지금 열린 작업은 건드리지 않는다 */
 export function applyProject(p) {
+  if (!p.dataset) { state.pendingProject = p; state.pendingCarry = null; return null; }
+  applyProjectState(p);
+  return loadDataset(p.dataset, p);
+}
+function applyProjectState(p) {
   state.logicModel = normalizeLogicModel(p.logicModel || {});
   state.kpis = p.kpis || [];
   state.overrides = p.report?.overrides || {};
@@ -189,10 +194,7 @@ export function applyProject(p) {
   state.deckOrder = Array.isArray(p.present?.order) ? p.present.order : null;
   state.excludeStraight = !!p.excludeStraight;
   applySettingsFrom(p.settings);
-  state.pendingProject = p;
-  if (p.dataset) return loadDataset(p.dataset, p);
   invalidate();
-  return null;
 }
 
 /** analysis_complete 이용 통계 중복 방지용 자료 식별값 */
@@ -251,6 +253,9 @@ export function deckSlides() {
   return deckCache.slides;
 }
 
+/** 발표 화면에서 '슬라이드 편집'을 누른 슬라이드 id — 편집 화면이 한 번 읽고 비움 */
+export const slideToEdit = { id: null };
+
 /** 새 빈 슬라이드 뼈대(사용자가 처음부터 채우는 자유배치 슬라이드) */
 export function blankCustomSlide() {
   const id = `custom:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -266,13 +271,7 @@ export function allDeckSlides() {
   const custom = state.deckOverrides.customSlides || {};
   const byId = new Map(auto.map(s => [s.id, s]));
   for (const id of Object.keys(custom)) byId.set(id, custom[id]);
-  const order = Array.isArray(state.deckOrder) && state.deckOrder.length ? state.deckOrder : [...auto.map(s => s.id), ...Object.keys(custom)];
-  const seen = new Set();
-  const out = [];
-  for (const id of order) { seen.add(id); const s = byId.get(id); if (s) out.push(withSlideOverrides(s)); }
-  // deckOrder 에 없는 새 자동 슬라이드(데이터가 바뀌어 새로 생긴 지표 등)는 뒤에 이어붙임
-  for (const s of auto) if (!seen.has(s.id)) out.push(withSlideOverrides(s));
-  return out;
+  return effectiveDeckOrder().map(id => byId.get(id)).filter(Boolean).map(withSlideOverrides);
 }
 
 /** 슬라이드 단위 사용자 설정(배경색 bg·발표자 노트 notes — state.deckOverrides.bySlide[id])을 슬라이드 객체에 얹어
@@ -297,8 +296,16 @@ export function assembledDeckSlides() {
 /** 지금 실제로 쓰이고 있는 순서를 배열로(state.deckOrder 가 비어 있으면 자동 순서를 그대로 material화) —
  *  슬라이드 추가·삭제·순서변경은 항상 이 배열을 고쳐 state.deckOrder 에 씀 */
 export function effectiveDeckOrder() {
-  if (Array.isArray(state.deckOrder) && state.deckOrder.length) return [...state.deckOrder];
-  return allDeckSlides().map(s => s.id);
+  const auto = deckSlides().map(s => s.id);
+  if (!(Array.isArray(state.deckOrder) && state.deckOrder.length)) return [...auto, ...Object.keys(state.deckOverrides.customSlides || {})];
+  // 순서를 정한 뒤 새로 생긴 자동 슬라이드(지표 추가 등)는 원래 앞에 있던 자동 슬라이드 바로 뒤에 끼움
+  const order = [...new Set(state.deckOrder)];
+  auto.forEach((id, i) => {
+    if (order.includes(id)) return;
+    const prev = auto.slice(0, i).reverse().find(x => order.includes(x));
+    order.splice(prev === undefined ? 0 : order.indexOf(prev) + 1, 0, id);
+  });
+  return order;
 }
 
 export function reportBlocks() {

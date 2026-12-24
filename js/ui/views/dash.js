@@ -4,6 +4,7 @@ import { blocksToHtml, splitChapters } from "../../report/render-html.js";
 import { f1, f2, signed, pText, DEFAULT_THRESHOLDS } from "../../narrative/vocab.js";
 import { currentNps, npsHeadline } from "../../analysis/items.js";
 import { alphaLabel } from "../../stats/effectsize.js";
+import { ROLES } from "../../model/detect.js";
 import { DESIGN_LABELS } from "../../model/codebook.js";
 import { maskPII } from "../../core/util.js";
 import { esc, option } from "../util.js";
@@ -30,8 +31,8 @@ const GRADE_TONE = { 우수: "good", 보통: "mid", 미흡: "bad" };
 const ALPHA_TONE = a => (a >= 0.8 ? "good" : a >= 0.6 ? "mid" : "bad");
 function levelTone(score100, t) {
   if (!Number.isFinite(score100)) return "";
-  const [a, , c] = t.level;
-  return score100 >= a ? "good" : score100 >= c ? "mid" : "bad";
+  const [, b, c] = t.level;   // 보고서에서 '높은 수준'이라고 적는 점수부터 양호
+  return score100 >= b ? "good" : score100 >= c ? "mid" : "bad";
 }
 
 function cards(r) {
@@ -46,7 +47,7 @@ function cards(r) {
   const smallSuffix = small => (smallSampleOn && small ? ` · ⚠ 소표본 주의${isAdminPreview("smallSampleWarning") ? "(관리자 미리보기)" : ""}` : "");
   const c = [
     ["응답자", `${A.meta.n}명`, `${DESIGN_LABELS[A.meta.design]}${smallSuffix(A.meta.n < t.minN)}`, smallSampleOn && A.meta.n < t.minN ? "mid" : ""],
-    E && ["성과지표", `${E.summary.achieved}/${E.summary.measured} 달성`, `종합 ${E.summary.grade}`, GRADE_TONE[E.summary.grade] || ""],
+    E && ["성과지표", `${E.summary.achieved}/${E.summary.measured} 달성`, E.summary.measured ? `목표 달성 정도 ${E.summary.grade}` : "판정 가능한 지표 없음", GRADE_TONE[E.summary.grade] || ""],
     all && ["사전→사후", `${signed(all.diff)}점`, `${all.primary.untestable || `${pText(all.primary.p)} · ${all.primary.effectLabel}`}${smallSuffix(Number.isFinite(all.n) && all.n < t.minN)}`, ppTone],
     Number.isFinite(sat) && ["만족도(100점)", `${f2(sat)}점`, A.overallItem ? A.overallItem.label : "척도 문항 평균", levelTone(sat, t)],
     nps && [npsHeadline(nps, A.nps).replace("순추천지수(NPS)", "NPS"), signed(nps.nps, 1), `추천 ${f1(nps.promoters)}%`, npsTone],
@@ -91,7 +92,7 @@ function qualityTab(r) {
     let miss = "-", inv = "-";
     try { const col = sv.column(c.key); miss = col.missing ?? "-"; inv = col.invalid ?? "-"; } catch { /* 제외 열 */ }
     const pct = typeof miss === "number" ? f1(miss / sv.n * 100) : "-";
-    return `<tr><td>${esc(c.label)}</td><td>${esc(c.role)}</td><td class="c">${miss}</td><td class="c ${Number(pct) > 20 ? "bad-text" : ""}">${pct}</td><td class="c ${inv > 0 ? "warn-text" : ""}">${inv}</td></tr>`;
+    return `<tr><td>${esc(c.label)}</td><td>${esc(ROLES[c.role] || c.role)}</td><td class="c">${miss}</td><td class="c ${Number(pct) > 20 ? "bad-text" : ""}">${pct}</td><td class="c ${inv > 0 ? "warn-text" : ""}">${inv}</td></tr>`;
   }).join("");
   const corr = A.correlation;
   const corrHtml = corr ? `<h2 class="as-h3">문항 간 상관(Pearson r)</h2><div class="tblwrap"><table class="tbl corr"><tr><td></td>${corr.labels.map(l => `<th title="${esc(l)}">${esc(l.slice(0, 8))}</th>`).join("")}</tr>${corr.matrix.map((row, i) => `<tr><th class="l" title="${esc(corr.labels[i])}">${esc(corr.labels[i].slice(0, 14))}</th>${row.map((cell, j) => { const v = cell?.r; const a = Math.min(1, Math.abs(v || 0)); return `<td class="c" style="background:${i === j ? "var(--surface-3)" : v >= 0 ? `rgba(42,120,214,${a * 0.7})` : `rgba(199,72,69,${a * 0.7})`};color:inherit">${f2(v)}${cell?.p < 0.05 && i !== j ? "*" : ""}</td>`; }).join("")}</tr>`).join("")}</table></div>` : "";

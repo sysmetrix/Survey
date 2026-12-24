@@ -1,5 +1,6 @@
 // 앱 진입점: 화면 전환·이벤트 위임 (인라인 핸들러 없음 — CSP script-src 'self')
-import { state } from "./ui/store.js";
+import { state, compute } from "./ui/store.js";
+import { quoteTwins } from "./report/model.js";
 import { STEPS, NO_DATA_VIEWS, parseHash, go, setRenderer, setPrevView, prevView, refresh, viewLabel } from "./ui/router.js";
 import { toast, notify, esc, busy } from "./ui/util.js";
 import { icon } from "./ui/icons.js";
@@ -23,7 +24,7 @@ import { CLOUD_ENABLED } from "./auth/api.js";
 import { initTelemetry, trackEvent, installAutoFlush } from "./telemetry/track.js";
 import { loadFeatureFlags } from "./admin/flags-client.js";
 
-export const APP_VERSION = "5.54.0";
+export const APP_VERSION = "5.55.0";
 // 첫 화면(load)만 곧바로 받아오고, 나머지 화면은 실제로 들어갈 때 받아옴 — 무거운 보고서·발표 편집기 코드가
 // 서비스워커 캐시도 없는 첫 접속에서부터 앱 시작을 늦추지 않도록(모션·기능은 그대로, 첫 로딩만 가벼워짐)
 const VIEW_LOADERS = {
@@ -302,7 +303,9 @@ for (const t of ["pointerup", "pointercancel", "dragend"]) document.addEventList
 // 보고서 문장 직접 편집: 포커스 중에도 굵게·기울임 등 실제 서식으로 보임(WYSIWYG) → 포커스 해제 시 표식 문자열로 저장
 document.addEventListener("focusin", e => {
   const el = e.target.closest("[data-edit]");
-  if (el && el.dataset.editing !== "1") { el.dataset.editing = "1"; el.innerHTML = markupToHtml(el.dataset.raw); }
+  if (el && el.dataset.editing !== "1") { el.dataset.editing = "1"; el.innerHTML = markupToHtml(el.dataset.raw);
+    // 고치지 않고 나가도 이스케이프 표기 차이만으로 '직접 수정'이 되지 않도록, 고치기 전 내용을 같은 방식으로 읽어 견준다
+    el.dataset.base = htmlToMarkup(el, { multiline: el.dataset.multiline === "1" }); }
 });
 document.addEventListener("focusout", e => {
   const el = e.target.closest("[data-edit]");
@@ -310,7 +313,7 @@ document.addEventListener("focusout", e => {
   el.dataset.editing = "";
   const text = htmlToMarkup(el, { multiline: el.dataset.multiline === "1" });
   const key = el.dataset.edit;
-  if (text !== el.dataset.raw) {
+  if (text !== (el.dataset.base ?? el.dataset.raw)) {
     if (key.startsWith("deck:")) {
       // 발표 슬라이드 문구 편집 — deck-key.js 의 형식 참고(자동 문구·요소 전체·richtext 문단·표 칸)
       const parsed = parseDeckKey(key);
@@ -335,12 +338,16 @@ document.addEventListener("focusout", e => {
         bySlide[slideId] = { ...entry, text: { ...entry.text, [field]: text }, textBase: { ...entry.textBase, [field]: el.dataset.auto } };
       }
       state.deckOverrides = { ...state.deckOverrides, bySlide };
-    } else if (text) {
-      state.overrides[key] = text;
-      // 고칠 당시의 자동 문장을 기억 → 나중에 근거 수치가 바뀌면 '근거 변경' 표시
-      state.overrideBase = { ...state.overrideBase, [key]: el.dataset.auto };
+    } else {
+      const keys = [key, ...quoteTwins(compute()?.blocksRaw || [], key)];
+      if (keys.length > 1) toast("같은 의견이 실린 다른 자리도 함께 바꿨습니다.", "info", 3000);
+      if (text) for (const k of keys) {
+        state.overrides[k] = text;
+        // 고칠 당시의 자동 문장을 기억 → 나중에 근거 수치가 바뀌면 '근거 변경' 표시
+        state.overrideBase = { ...state.overrideBase, [k]: el.dataset.auto };
+      }
+      else state.hidden = [...new Set([...state.hidden, ...keys])];
     }
-    else state.hidden = [...new Set([...state.hidden, key])];
   }
   pressGuard.request();
   afterAction();

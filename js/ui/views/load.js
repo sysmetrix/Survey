@@ -7,7 +7,7 @@ import { parseProject } from "../../io/project.js";
 import { toast, busy, download, readFileBytes, readFileText, nextFrame, esc } from "../util.js";
 import { go, refresh } from "../router.js";
 import { icon } from "../icons.js";
-import { cache as historyCache, relTime, resumeProject, projectForCarry } from "../history/manager.js";
+import { cache as historyCache, relTime, resumeProject, projectForCarry, flushPendingSave } from "../history/manager.js";
 import { glyphMarkup } from "../sample-glyphs.js";
 import { startLoadMotion, ENTRANCE_MS } from "../load-motion.js";
 import { trackEvent } from "../../telemetry/track.js";
@@ -65,7 +65,7 @@ function carryPopover(list) {
 /** 새 파일을 기다리는 동안의 안내 */
 function pendingHint() {
   if (state.pendingCarry) return `<p class="hint ok ld-hint">${icon("check", 15)} ‘${esc(state.pendingCarry.name)}’ 설정을 이어받을 준비가 됐습니다. <b>새 응답 파일</b>을 올려 주세요. <button class="btn sm ghost" data-act="carry-cancel">취소</button></p>`;
-  if (state.pendingProject && !state.dataset) return `<p class="hint ok ld-hint">저장된 설정을 준비했습니다. 같은 설문 데이터 파일을 올리면 설정이 적용됩니다.${state.pendingProject.codebook ? ` 응답이 바뀐 새 자료라면 <button class="btn sm" data-act="carry-pending">새 자료로 시작</button>을 먼저 누르세요(고친 문장·입력한 실적은 비웁니다).` : ""}</p>`;
+  if (state.pendingProject) return `<p class="hint ok ld-hint">저장된 설정을 준비했습니다. 같은 설문 데이터 파일을 올리면 설정이 적용됩니다.${state.dataset ? " 그 전까지 지금 열린 작업은 그대로입니다." : ""}${state.pendingProject.codebook ? ` 응답이 바뀐 새 자료라면 <button class="btn sm" data-act="carry-pending">새 자료로 시작</button>을 먼저 누르세요(고친 문장·입력한 실적은 비웁니다).` : ""} <button class="btn sm ghost" data-act="carry-cancel">취소</button></p>`;
   return "";
 }
 
@@ -225,17 +225,20 @@ async function openFile(f) {
 async function openBytes(bytes, fileName) {
   busy(true, "파일 읽는 중…");
   await nextFrame();
+  await flushPendingSave();   // 방금까지 고친 앞 작업을 먼저 저장
   try {
     const XLSX = isWorkbookExt(fileName) ? await loadXlsx() : undefined;
     const ds = parseFile(bytes, fileName, { XLSX, Papa: window.Papa });
-    if (!ds.sheets.length || !ds.sheets.some(s => s.rows.length)) throw new Error("응답 데이터가 없습니다");
+    if (!ds.sheets.length || !ds.sheets.some(s => s.rows.length)) throw new Error("응답이 한 줄도 없습니다. 첫 줄에 문항, 둘째 줄부터 응답이 있는지 엑셀에서 열어 확인한 뒤 다시 올려 주세요.");
     const carry = state.pendingCarry, project = carry ? null : state.pendingProject || null;
     let note;
     if (carry) { const c = loadCarried(ds, carry); note = `지난 문항 ${c.total}개 중 ${c.kept}개 이어짐`; }
-    else note = loadDataset(ds, project);
+    else note = project ? applyProject({ ...project, dataset: ds }) : loadDataset(ds);
     state.pendingProject = null; state.pendingCarry = null;
     const cb = state.codebook;
     trackEvent("load", "file_load");
+    const totals = cb.responseSheets.reduce((s, i) => s + (state.dataset.sheets[i]?.droppedTotals || 0), 0);
+    if (totals) setTimeout(() => toast(`표 아래 합계·평균 행 ${totals}줄은 응답자가 아니라고 보고 뺐습니다.`, "info", 7000), 3200);
     toast(`${fileName}: 응답 시트 ${cb.responseSheets.length}개, 열 ${cb.columns.length}개 인식${note ? ` · ${note}` : ""}${!project && (state.businessFound?.business || state.businessFound?.kpi) ? " · 사업정보/성과지표 시트 반영" : ""}`, "ok", 3000);
     document.dispatchEvent(new CustomEvent("survey:loaded", { detail: { fileName } }));
     // 무거운 동기 분석 계산을 진행 표시가 덮은 채로 미리 끝내 둔다 (계산 오류는 분석 화면에서 다시 드러나므로 여기서는 기록만)
@@ -258,7 +261,8 @@ export const actions = {
     try {
       if (tooBig(f)) return;
       const p = parseProject(await readFileText(f));
-      state.pendingCarry = null;
+      await flushPendingSave();
+      state.pendingCarry = null; state.pendingProject = null;
       const note = applyProject(p);
       toast(p.dataset ? `프로젝트와 원자료를 불러왔습니다${note ? ` · ${note}` : ""}` : "프로젝트 설정을 불러왔습니다. 설문 데이터 파일을 올려 주세요.", "ok", 5000);
       if (p.dataset) { document.dispatchEvent(new CustomEvent("survey:loaded", { detail: { fileName: f.name } })); go("setup"); }
@@ -274,7 +278,7 @@ export const actions = {
     document.getElementById("fileInput")?.click();   // 막는 브라우저에서도 안내 문구와 끌어놓기 영역이 남아 있다
   },
   "carry-pending": () => { state.pendingCarry = { name: state.pendingProject?.dataFingerprint?.fileName || "프로젝트 파일", project: state.pendingProject }; state.pendingProject = null; refresh(); },
-  "carry-cancel": () => { state.pendingCarry = null; refresh(); },
+  "carry-cancel": () => { state.pendingCarry = null; state.pendingProject = null; refresh(); },
   "samples-toggle": () => setSamples(!samplesOpen),
   sample: async el => {
     busy(true, "샘플을 불러오는 중…");

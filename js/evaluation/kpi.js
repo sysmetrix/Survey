@@ -163,7 +163,7 @@ export function kpiActual(kpi, analysis, codebook) {
   const map = { prepostDiff: "diff", prepostDiff100: "diff100", postScore100: "score100Post", changePct: "changePct", effectSize: "dz", improvedRate: "improvedPct", numericPrepostDiff: "diff" };
   const value = src[map[kpi.metric]];
   if (!Number.isFinite(value)) return { error: "산출 불가 (비매칭 자료는 효과크기·향상자 비율 불가)" };
-  return { value, n: src.n, facts: `${src.label || src.name} (매칭 n=${src.n}, ${m.formula})`, p: src.primary?.p };
+  return { value, n: src.n, facts: `${src.label || src.name} (${src.unpaired ? `비매칭, 사전 n=${src.nPre}·사후 n=${src.nPost}` : `매칭 n=${src.n}`}, ${m.formula})`, p: src.primary?.p };
 }
 
 /** 달성률 */

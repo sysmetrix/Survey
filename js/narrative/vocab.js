@@ -35,6 +35,15 @@ export function scoreBasisExample(mean, min, max) {
   return { mean, shown, min, max, exact: conv(mean), rounded: conv(shown) };
 }
 
+/**
+ * 가장 높은(또는 낮은) 항목 이름 — 표에 적히는 값이 같은 항목이 여럿이면 하나만 골라 적지 않는다: ‘가’ / ‘가’ 등 2개 문항
+ * @param {object[]} sorted 앞이 가장 높은(낮은) 순
+ */
+export function topNames(sorted, valueText, nameText, unit = "문항") {
+  const same = sorted.filter(x => valueText(x) === valueText(sorted[0]));
+  return same.length > 1 ? `${nameText(same[0])} 등 ${same.length}개 ${unit}` : nameText(sorted[0]);
+}
+
 /** 수치 표기 */
 export const f2 = x => (Number.isFinite(x) ? round(x, 2).toFixed(2) : "-");
 /** -1~1 범위로 정해진 수치(상관·신뢰도 계수 등) 표기 — APA 관행대로 앞자리 0을 뗌: 0.67→.67, -0.37→-.37 */

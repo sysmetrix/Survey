@@ -2,7 +2,7 @@
 // 버전 비교·복원(복원 직전 상태 자동 보관), 원자료 암호화 보관(선택), 백업 내보내기/가져오기, 탭 간 동기화, v4 기록 정리
 import { historyDb, idbAvailable } from "./db.js";
 import { state, compute, applyEditable, applyProject } from "../store.js";
-import { duplicateData, captureEditable, stableStringify, contentHash, projectIdOf, summarize, planRetention, diffEditable } from "../../history/snapshot.js";
+import { duplicateData, captureEditable, stableStringify, contentHash, projectIdOf, summarize, planRetention, diffEditable, rawDataFor, sameRawData } from "../../history/snapshot.js";
 import { createUndoStack } from "../../history/undo.js";
 import { encryptJson, decryptJson, encryptLocalJson, decryptLocalJson } from "../../history/crypto.js";
 import { APP_VERSION_HISTORY } from "./version.js";
@@ -20,7 +20,7 @@ export function savePrefs(patch) {
 
 export const cache = { available: idbAvailable(), ready: false, projects: [], storage: null, persisted: null, error: null, saveError: false, saving: false, lastSavedAt: 0 };
 const undo = createUndoStack({ limit: 80 });
-let timer = 0, lastSavedHash = null, lastAuto = { id: null, at: 0, project: null }, applying = false, channel = null;
+let timer = 0, lastSavedHash = null, lastAuto = { id: null, at: 0, project: null }, applying = false, channel = null, generation = 0;
 let notify = () => {};
 
 export async function initHistory({ onUpdate }) {
@@ -85,7 +85,20 @@ export function scheduleAutosave() {
 export const hasPendingSave = () => !!timer && cache.saving;
 
 const withLock = fn => (navigator.locks?.request ? navigator.locks.request("survey-v5-history", fn) : fn());
-const datasetHash = async d => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(d.sheets))))].map(b => b.toString(16).padStart(2, "0")).join("");
+const hashes = new WeakMap();   // 자료는 불러온 뒤 바뀌지 않으므로 한 번만 계산
+const datasetHash = d => {
+  if (!hashes.has(d)) hashes.set(d, (async () => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(d.sheets))))].map(b => b.toString(16).padStart(2, "0")).join(""))().catch(() => null));
+  return hashes.get(d);
+};
+/** 지금 열린 자료가 이 기록의 자료와 같은가 (열 구성만 같은 다른 자료의 문장·실적이 섞이지 않게) */
+async function isOpenData(snap) {
+  if (!state.dataset || !state.codebook || !snap?.data || projectIdOf(state.codebook) !== projectIdOf(snap.data.codebook)) return false;
+  return sameRawData({ dataHash: await datasetHash(state.dataset), summary: { fileName: state.dataset.fileName || "" } }, snap);
+}
+/** 자동 저장을 기다리는 변경이 있으면 지금 저장 (다른 작업으로 바꾸기 직전) */
+export const flushPendingSave = () => (timer ? saveSnapshot("auto").catch(reportSaveFailure) : Promise.resolve(null));
+/** 기다리거나 진행 중인 저장을 버린다 — 지운 내역이 되살아나지 않게 */
+function dropPendingSave() { clearTimeout(timer); timer = 0; generation++; }
 const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 /**
@@ -99,20 +112,24 @@ export async function saveSnapshot(kind = "auto", { label = "", includeData = fa
   const hash = contentHash(stableStringify(editable));
   const pid = projectIdOf(state.codebook);
   if (!pid || (kind === "auto" && hash === lastSavedHash)) return null;
-  const dataEnc = includeData && state.dataset ? (localData ? await encryptLocalJson(state.dataset) : await encryptJson(state.dataset, passphrase)) : null;
-  const dataHash = dataEnc && localData ? await datasetHash(state.dataset) : null;
+  const headersHash = state.codebook.headersHash, dataset = state.dataset, gen = generation;
   const summary = summarize(state, compute());
+  const dataEnc = includeData && dataset ? (localData ? await encryptLocalJson(dataset) : await encryptJson(dataset, passphrase)) : null;
+  const dataHash = dataset ? await datasetHash(dataset) : null;
   cache.saving = true;
   try {
     return await withLock(async () => {
+      if (gen !== generation) return null;   // 저장을 준비하는 사이 내역을 지웠다
       const now = Date.now();
       const project = (await historyDb.getProject(pid)) || { id: pid, createdAt: now, pinned: false, customName: "" };
       Object.assign(project, {
-        updatedAt: now, headersHash: state.codebook.headersHash, summary,
+        updatedAt: now, headersHash, summary,
         hasData: !!dataEnc || !!project.hasData,
         name: project.customName || summary.programName || summary.reportTitle || summary.fileName.replace(/\.[^.]+$/, "") || "이름 없는 작업",
       });
-      const coalesce = kind === "auto" && lastAuto.project === pid && lastAuto.id && now - lastAuto.at < 5 * 60000;
+      // 5분 안의 자동 저장은 한 기록에 합치되, 그사이 고정하거나 이름 붙인 기록은 덮어쓰지 않는다
+      const last = kind === "auto" && lastAuto.project === pid && lastAuto.id && now - lastAuto.at < 5 * 60000 ? await historyDb.getSnapshot(lastAuto.id) : null;
+      const coalesce = !!last && !last.pinned && !last.label && last.dataHash === (dataHash || undefined);
       const snap = {
         id: coalesce ? lastAuto.id : newId(), projectId: pid, kind, label: String(label || "").slice(0, 80),
         createdAt: now, hash, summary, data: editable, pinned: false, appVersion: APP_VERSION_HISTORY,
@@ -153,16 +170,17 @@ export const listSnapshots = id => historyDb.listSnapshots(id);
 
 /** 프로젝트의 최신 편집 상태와 보관된 원자료를 함께 복원한다. */
 export async function resumeProject(projectId) {
+  await flushPendingSave();
   const snaps = await historyDb.listSnapshots(projectId);
   const latest = snaps.find(s => s.data);
   if (!latest) throw new Error("복원할 작업 버전이 없습니다");
-  if (state.dataset && projectIdOf(state.codebook) === projectIdOf(latest.data.codebook)) {
+  if (await isOpenData(latest)) {
     applying = true;
     try { applyEditable(latest.data); } finally { applying = false; }
     resetTracking();
     return { mode: "ready" };
   }
-  const raw = snaps.find(s => s.hasData && s.dataEnc);
+  const raw = rawDataFor(latest, snaps);
   if (!raw) {
     applyProject(toProject(latest));
     return { mode: "needFile", fileName: latest.summary?.fileName || "" };
@@ -170,6 +188,7 @@ export async function resumeProject(projectId) {
   if (raw.dataEnc.v !== 2) return { mode: "needPassword", snapshotId: raw.id };
   const dataset = await decryptLocalJson(raw.dataEnc);
   applyProject({ ...toProject(latest), dataset });
+  state.pendingProject = null; state.pendingCarry = null;
   applying = true;
   try { applyEditable(latest.data); } finally { applying = false; }
   resetTracking();
@@ -191,37 +210,43 @@ export async function renameProject(id, name) {
   await historyDb.putProject(p);
   await refreshCache(); broadcast();
 }
-export async function deleteProject(id) { await historyDb.deleteProject(id); await refreshCache(); broadcast(); }
-export async function clearAllHistory() { await historyDb.clearAll(); resetTracking(); await refreshCache(); broadcast(); }
+export async function deleteProject(id) {
+  if (state.codebook && projectIdOf(state.codebook) === id) dropPendingSave();
+  await withLock(() => historyDb.deleteProject(id)); await refreshCache(); broadcast(); }
+export async function clearAllHistory() {
+  dropPendingSave();
+  await withLock(() => historyDb.clearAll()); resetTracking(); await refreshCache(); broadcast(); }
 
 const toProject = snap => ({
   app: "survey-v5", schema: 1,
   settings: snap.data.settings, codebook: snap.data.codebook, logicModel: snap.data.logicModel, kpis: snap.data.kpis,
-  report: { overrides: snap.data.overrides, hidden: snap.data.hidden, hiddenChapters: snap.data.hiddenChapters },
+  report: { overrides: snap.data.overrides, overrideBase: snap.data.overrideBase, hidden: snap.data.hidden, hiddenChapters: snap.data.hiddenChapters },
   present: { hidden: snap.data.deckHidden, overrides: snap.data.deckOverrides, order: snap.data.deckOrder }, excludeStraight: snap.data.excludeStraight,
 });
 
 /**
  * 버전 복원
- * @returns {Promise<{mode:'applied'|'full'|'needFile', fileName?:string}>}
+ * @returns {Promise<{mode:'applied'|'full'|'needFile'|'needPassword', fileName?:string}>}
  */
 export async function restoreSnapshot(id, { passphrase = "" } = {}) {
   const snap = await historyDb.getSnapshot(id);
   if (!snap?.data) throw new Error("복원할 수 없는 기록입니다");
-  const sameData = !!state.codebook && projectIdOf(state.codebook) === projectIdOf(snap.data.codebook);
-  if (sameData) {
-    if (state.codebook) await saveSnapshot("restore", { label: "복원 직전 상태" });
+  if (await isOpenData(snap)) {
+    await saveSnapshot("restore", { label: "복원 직전 상태" });
     applying = true;
     try { applyEditable(snap.data); } finally { applying = false; }
     undo.record(serialize());
     await saveSnapshot("auto");
     return { mode: "applied" };
   }
+  await flushPendingSave();
   // 같은 원자료를 최신 기록 한 곳에만 두므로, 없으면 내용이 같은 다른 기록에서 가져온다
-  const box = snap.dataEnc || (snap.dataHash && (await historyDb.listSnapshots(snap.projectId)).find(s => s.dataHash === snap.dataHash && s.dataEnc)?.dataEnc);
+  const box = rawDataFor(snap, await historyDb.listSnapshots(snap.projectId))?.dataEnc;
   if (box) {
+    if (box.v !== 2 && !passphrase) return { mode: "needPassword" };
     const dataset = box.v === 2 ? await decryptLocalJson(box) : await decryptJson(box, passphrase);
     applyProject({ ...toProject(snap), dataset });
+    state.pendingProject = null; state.pendingCarry = null;
     applying = true;
     try { applyEditable(snap.data); } finally { applying = false; }
     resetTracking();
@@ -230,6 +255,9 @@ export async function restoreSnapshot(id, { passphrase = "" } = {}) {
   applyProject(toProject(snap));
   return { mode: "needFile", fileName: snap.summary?.fileName || "" };
 }
+
+/** 복원하면 지금 열린 자료를 다른 자료로 바꾸게 되는가 */
+export const replacesOpenData = async snap => !!state.dataset && !(await isOpenData(snap));
 
 /** 스냅샷과 현재 작업(같은 설문일 때) 또는 직전 버전 비교 */
 export async function diffFor(id) {
@@ -246,15 +274,22 @@ export async function exportBackup() {
   const all = await historyDb.exportAll();
   return JSON.stringify({ app: "survey-v5-history", v: 1, exportedAt: new Date().toISOString(), ...all });
 }
+/** 화면에 날짜로 쓸 수 있는 시각인가 (손상된 백업 하나 때문에 작업 내역 화면이 열리지 않는 일 방지) */
+const validTime = t => Number.isFinite(t) && t > 0 && t < 4102444800000;
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export async function importBackup(text) {
   if (text.length > 200 * 1024 * 1024) throw new Error("백업 파일이 너무 큽니다");
   const obj = JSON.parse(text, (k, v) => (BAD_KEYS.has(k) ? undefined : v));
   if (obj?.app !== "survey-v5-history" || !Array.isArray(obj.projects) || !Array.isArray(obj.snapshots)) throw new Error("작업 내역 백업 파일이 아닙니다");
-  const projects = obj.projects.filter(p => p && typeof p.id === "string" && /^p-/.test(p.id) && Number.isFinite(p.updatedAt));
+  const projects = obj.projects.filter(p => p && typeof p.id === "string" && /^p-/.test(p.id) && validTime(p.updatedAt));
   const ids = new Set(projects.map(p => p.id));
-  const snapshots = obj.snapshots.filter(s => s && typeof s.id === "string" && ids.has(s.projectId) && Number.isFinite(s.createdAt) && s.data && typeof s.data === "object");
-  await historyDb.importAll({ projects, snapshots });
+  const snapshots = obj.snapshots.filter(s => s && typeof s.id === "string" && ids.has(s.projectId) && validTime(s.createdAt) && s.data && typeof s.data === "object");
+  await withLock(async () => {
+    // 백업보다 나중에 고친 작업·버전은 이 브라우저의 것을 남긴다
+    const have = await historyDb.exportAll();
+    const newerProject = new Map(have.projects.map(p => [p.id, p.updatedAt])), newerSnap = new Map(have.snapshots.map(s => [s.id, s.createdAt]));
+    await historyDb.importAll({ projects: projects.filter(p => !(newerProject.get(p.id) > p.updatedAt)), snapshots: snapshots.filter(s => !(newerSnap.get(s.id) > s.createdAt)) });
+  });
   await refreshCache(); broadcast();
   return { projects: projects.length, snapshots: snapshots.length };
 }

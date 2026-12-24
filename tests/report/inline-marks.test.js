@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseInline, stripInlineMarks, wrapMarks, escapeLiteral } from "../../js/report/inline-marks.js";
+import { parseInline, stripInlineMarks, wrapMarks, escapeLiteral, literal } from "../../js/report/inline-marks.js";
 
 test("굵게만 있는 예전 표기(하위 호환)", () => {
   assert.deepEqual(parseInline("성과지표 **5개 달성** 임"), [
@@ -52,4 +52,13 @@ test("여러 구간이 섞인 문장", () => {
   assert.ok(runs.find(r => r.italic && r.text === "다소 낮은"));
   assert.ok(runs.find(r => r.bold && r.text === ".67"));
   assert.ok(runs.find(r => r.color === "#c00000" && r.text === "주의가 필요함"));
+});
+
+test("이스케이프한 기호는 닫는 표시가 아니고, 응답자 글은 서식으로 읽히지 않는다", () => {
+  assert.deepEqual(parseInline("**가\\*\\*나**"), [{ text: "가**나", bold: 1 }]);
+  for (const s of ["재밌었어요 ^_^ 또 올래요 ^_^", "좋아요~~ 최고~~", "A++ B++", "{c:#ff0000}빨강{/c}", "역\\슬래시"]) {
+    assert.deepEqual(parseInline(literal(s)).map(r => r.text).join(""), s);
+    assert.equal(parseInline(literal(s)).length, 1, s);
+  }
+  assert.equal(literal("1~5점 만족도"), "1~5점 만족도", "서식으로 읽힐 일이 없으면 그대로");
 });

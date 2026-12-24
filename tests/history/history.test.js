@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { parseFile } from "../../js/io/parse.js";
-import { state, loadDataset, compute } from "../../js/ui/store.js";
-import { captureEditable, stableStringify, contentHash, diffEditable, diffCount, planRetention, summarize, projectIdOf } from "../../js/history/snapshot.js";
+import { state, loadDataset, applyProject, compute } from "../../js/ui/store.js";
+import { captureEditable, stableStringify, contentHash, diffEditable, diffCount, planRetention, summarize, projectIdOf, rawDataFor, sameRawData } from "../../js/history/snapshot.js";
 import { createUndoStack } from "../../js/history/undo.js";
 import { encryptJson, decryptJson } from "../../js/history/crypto.js";
 const require = createRequire(import.meta.url);
@@ -96,4 +96,35 @@ test("같은 파일을 다시 열면 이전 원자료 사본만 덜어내고, �
   const list = [fresh, s("same"), s("other", { dataHash: "B" }), s("pinned", { pinned: true }), s("manual", { kind: "manual" }), s("old", { dataHash: undefined })];
   assert.deepEqual(duplicateData(list, fresh).map(x => x.id), ["same"]);
   assert.deepEqual(duplicateData(list, { id: "x", kind: "auto" }), []);
+});
+
+test("설정과 원자료는 같은 자료끼리만 짝짓고, 지금 작업의 원자료 기록은 기간이 지나도 남긴다", () => {
+  const now = Date.UTC(2026, 11, 24), day = 86400000, box = { v: 2 };
+  const s = (id, age, patch) => ({ id, kind: "auto", createdAt: now - age * day, summary: { fileName: "a.xlsx" }, ...patch });
+  const loadA = s("loadA", 200, { kind: "load", dataHash: "A", dataEnc: box }), loadB = s("loadB", 150, { kind: "load", dataHash: "B", dataEnc: box });
+  const latest = s("latest", 0, { dataHash: "A" }), list = [latest, loadB, loadA];
+  assert.equal(rawDataFor(latest, list).id, "loadA", "더 최근이어도 다른 자료(B)는 쓰지 않는다");
+  assert.equal(rawDataFor(s("x", 0, { dataHash: "C" }), list), null);
+  const rm = planRetention(list, { maxAuto: 30, maxAgeDays: 90, now });
+  assert.deepEqual(rm, ["loadB"]);
+  // 자료 해시가 없는 예전 기록은 파일 이름으로 판단
+  assert.ok(sameRawData(s("o", 0, {}), loadA));
+  assert.ok(!sameRawData(s("o", 0, { summary: { fileName: "b.xlsx" } }), loadA));
+  // 비밀번호로 보관한 버전이라도 이 기기에 같은 자료가 있으면 그쪽을 먼저 쓴다
+  const manual = s("m", 1, { kind: "manual", dataHash: "A", dataEnc: { v: 1 } });
+  assert.equal(rawDataFor(manual, [manual, loadA]).id, "loadA");
+});
+
+test("원자료 없는 설정 파일을 열어도 응답 파일이 올 때까지 지금 작업은 그대로다", async () => {
+  const f = "2026_진로탐색_사전사후.xlsx", ds = parseFile(new Uint8Array(await readFile(`samples/${f}`)), f, { XLSX, Papa });
+  loadDataset(ds);
+  state.overrides = { "sum.kpi": "지금 문장" }; state.excludeStraight = true; state.settings.date = "2020. 1. 1.";
+  const before = stableStringify(captureEditable(state));
+  applyProject({ codebook: null, kpis: [], report: { overrides: { x: "다른 작업" } } });
+  assert.equal(stableStringify(captureEditable(state)), before);
+  assert.ok(state.pendingProject);
+  state.pendingProject = null;
+  loadDataset(ds);
+  assert.equal(state.excludeStraight, false, "앞 설문의 불성실 응답 제외가 이어지지 않는다");
+  assert.notEqual(state.settings.date, "2020. 1. 1.");
 });

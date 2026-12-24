@@ -1,9 +1,12 @@
 // 사전·사후 시트 응답자 매칭 (ID 정확 매칭 + 퍼지 후보 제시 — 자동 확정하지 않음)
 import { isBlank, editDistance } from "../core/util.js";
+import { isMissingLabel } from "./label-sets.js";
 
+/** 번호 대신 적은 말(없음·미기재·모름·x …) — 서로 다른 사람을 같은 번호로 잇지 않도록 빈 칸으로 본다 */
+const NO_ID = new Set(["없음", "미기재", "미입력", "미상", "없다", "비공개", "x", "xx", "xxx", "null", "none"]);
 /** 매칭 키 정규화: 전각→반각, 소문자, 구분 기호(-_.()와 숫자 사이 공백)는 '-' 하나로 통일 — '1-11'과 '11-1'은 서로 다른 ID */
 export function normId(v) {
-  if (isBlank(v)) return "";
+  if (isBlank(v) || isMissingLabel(v) || NO_ID.has(String(v).trim().toLowerCase())) return "";
   return String(v).normalize("NFKC").toLowerCase().trim()
     .replace(/(\d)\s+(?=\d)/g, "$1-").replace(/\s+/g, "").replace(/[-_.()\u2010-\u2015\u2212]+/g, "-").replace(/^-+|-+$/g, "");
 }

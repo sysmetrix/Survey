@@ -73,6 +73,11 @@ export function recodeCategory(col, rawValues) {
   return { values, missing, invalid: 0 };
 }
 
+/** 복수응답 나누기 — "10,000원 미만"처럼 천 단위 쉼표는 구분 기호로 보지 않는다 */
+export function splitMulti(s, re = /,\s*|;\s*|\n/) {
+  return String(s).replace(/(\d),(?=\d{3}(?!\d))/g, "$1\u0001").split(re).map(t => t.replace(/\u0001/g, ",").trim()).filter(Boolean);
+}
+
 /** 복수응답: 선택지별 0/1 (무응답 행은 null) */
 export function recodeMulti(col, rawValues) {
   const delimRe = col.delimiter === ";" ? /;\s*/ : col.delimiter === "|" ? /\|\s*/ : col.delimiter === "\n" ? /\n/ : /,\s*|;\s*|\n/;
@@ -85,7 +90,7 @@ export function recodeMulti(col, rawValues) {
     // 쉼표가 들어간 선택지를 먼저 통째로 인식
     const hits = [];
     [...known].filter(o => /,/.test(o)).forEach(o => { if (s.includes(o)) { hits.push(o); s = s.split(o).join(""); } });
-    s.split(delimRe).map(t => t.trim()).filter(Boolean).forEach(t => hits.push(t));
+    splitMulti(s, delimRe).forEach(t => hits.push(t));
     hits.forEach(t => found.add(t));
     return hits;
   });

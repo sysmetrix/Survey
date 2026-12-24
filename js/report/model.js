@@ -14,6 +14,16 @@ const GANADA = "가나다라마바사아자차카타파하";
 const SENTENCE_END = /[.!?…”]$/;
 const withPeriod = (text, frag) => { const t = String(text ?? ""); return t && !frag && !SENTENCE_END.test(t) ? `${t}.` : t; };
 
+/** 보고서에 실리는 응답자 원문(주관식 인용) 항목의 키 — 주관식 장의 대표 의견과 개선 방안의 근거 인용 */
+export const QUOTE_KEY = /^(text\..+\.q[pi]\d+|imp\.text\..+\.q)$/;
+/** 같은 응답 원문이 실린 다른 자리의 키 — 한쪽만 고치거나 빼면 이름·학교가 다른 쪽에 그대로 남으므로 함께 처리한다 */
+export function quoteTwins(blocks, key) {
+  if (!QUOTE_KEY.test(key)) return [];
+  const all = blocks.filter(b => b.type === "bullets").flatMap(b => b.items).filter(it => QUOTE_KEY.test(it.key || ""));
+  const me = all.find(it => it.key === key);
+  return me ? all.filter(it => it.key !== key && it.text === me.text).map(it => it.key) : [];
+}
+
 /**
  * 장·절 번호, 표·그림 번호 부여 + 사용자 수정문(overrides) 적용
  * overrideBase: 문장을 고칠 당시의 자동 문장 — 지금 자동 문장과 다르면 근거 수치가 바뀐 것(stale)

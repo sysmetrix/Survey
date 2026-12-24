@@ -1,7 +1,7 @@
 // 화면을 다시 그릴 때 현재 위치를 잃지 않기 위한 공통 스크롤 보존 도구.
 // 화면 전환은 새 화면의 처음에서 시작하고, 같은 화면 안의 선택·필터·설정만 위치를 되돌린다.
 
-const TRANSIENT_CLASSES = new Set(["on", "open", "active", "selected", "dim", "hidden", "loading"]);
+const TRANSIENT_CLASSES = new Set(["on", "open", "active", "selected", "dim", "hidden", "loading", "can-scroll-left", "can-scroll-right"]);
 
 export function shouldRestoreViewport({ viewChanged, keepScroll = false }) {
   return keepScroll || !viewChanged;

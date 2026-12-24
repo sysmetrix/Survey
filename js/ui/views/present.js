@@ -1,8 +1,9 @@
 // ⑥ 발표 모드: 분석 결과를 16:9 슬라이드로 — 키보드·전체화면·개요·발표자 노트·슬라이드 숨기기·PDF 인쇄
-import { state, assembledDeckSlides, allDeckSlides } from "../store.js";
+import { state, assembledDeckSlides, allDeckSlides, slideToEdit } from "../store.js";
 import { chartSvg } from "../../report/model.js";
 import { inlineHtml } from "../../report/render-html.js";
 import { slideHtmlCustom } from "../../present/edit/render-custom.js";
+import { fieldText, statField } from "../../present/edit/keys.js";
 import { maskPII } from "../../core/util.js";
 import { buildPresentHtml, EXPORT_ICONS } from "../../present/export-html.js";
 import { renderPptx } from "../../report/render-pptx.js";
@@ -41,9 +42,8 @@ const displayTitle = s => state.deckOverrides.bySlide[s.id]?.text?.title ?? s.ti
 
 /** 슬라이드 문구 편집 필드: 직접 고친 문구가 있으면(무대·개요·인쇄·내보내기 모두) 항상 그 문구를 보여주고,
  *  editable=true(슬라이드 편집 화면)일 때만 contenteditable 표식 문자열 편집(state.deckOverrides.bySlide 에 저장)으로 감쌈 */
-function slideField(slideId, field, autoText, editable) {
-  const entry = state.deckOverrides.bySlide[slideId];
-  const text = entry?.text?.[field] ?? autoText;
+function slideField(slideId, field, autoText, editable, legacy) {
+  const text = fieldText(state.deckOverrides.bySlide[slideId], field, autoText, legacy);
   if (!editable) return inlineHtml(text);
   const key = `deck:${slideId}.${field}`;
   return `<span class="r-txt" contenteditable="true" spellcheck="false" data-edit="${esc(key)}" data-raw="${esc(text)}" data-auto="${esc(autoText)}">${inlineHtml(text)}</span>`;
@@ -63,7 +63,7 @@ export function slideHtml(s, i, total, theme, { editable = false, selectedElId =
       inner = `<div class="s-cover"><p class="s-eyebrow">${esc(s.section)}</p><h1 class="s-cover-title">${slideField(s.id, "title", s.title, editable)}</h1>${s.subtitle ? `<p class="s-sub">${slideField(s.id, "subtitle", s.subtitle, editable)}</p>` : ""}${s.chips?.length ? `<ul class="s-chips">${s.chips.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div><div class="s-art" aria-hidden="true"><i></i><i></i><i></i><i></i></div>`;
       break;
     case "stats":
-      inner = head + `<div class="s-stats n${s.stats.length}">${s.stats.map((st, si) => `<div class="s-stat"><p class="s-stat-label">${slideField(s.id, `stats.${si}.label`, st.label, editable)}</p><p class="s-stat-value">${slideField(s.id, `stats.${si}.value`, st.value, editable)}<small>${esc(st.unit || "")}</small></p><p class="s-stat-sub">${toneMark(st.tone)}${slideField(s.id, `stats.${si}.sub`, st.sub || "", editable)}</p></div>`).join("")}</div>`;
+      inner = head + `<div class="s-stats n${s.stats.length}">${s.stats.map((st, si) => { const f = (part, auto) => { const [k, old] = statField(st, si, part); return slideField(s.id, k, auto, editable, old); }; return `<div class="s-stat"><p class="s-stat-label">${f("label", st.label)}</p><p class="s-stat-value">${f("value", st.value)}<small>${esc(st.unit || "")}</small></p><p class="s-stat-sub">${toneMark(st.tone)}${f("sub", st.sub || "")}</p></div>`; }).join("")}</div>`;
       break;
     case "hero":
       inner = head + `<div class="s-body s-hero-body"><div class="s-hero"><p class="s-hero-value">${slideField(s.id, "hero.value", s.hero.value, editable)}<small>${esc(s.hero.unit || "")}</small></p><p class="s-hero-cap">${slideField(s.id, "hero.caption", s.hero.caption, editable)}</p>${list(s.hero.facts)}</div><div class="s-chart">${chart(s.chart, theme)}</div></div>`;
@@ -271,7 +271,11 @@ export const actions = {
       exportEvent("error", "present-pptx");
     } finally { busy(false); }
   },
-  "p-edit": () => go("presentEdit"),
+  "p-edit": () => {
+    const slides = visibleSlides();
+    slideToEdit.id = slides[Math.min(slides.length, Math.max(1, parseInt(parseHash().sub, 10) || 1)) - 1]?.id || null;
+    go("presentEdit");
+  },
   "p-fullscreen": () => toggleFullscreen(),
   "p-help": () => { view.help = !view.help; view.save = view.more = false; refresh(); },
   "p-blank": () => { view.blank = !view.blank; refresh(); },
