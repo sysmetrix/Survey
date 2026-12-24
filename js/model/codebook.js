@@ -276,6 +276,8 @@ export function applySavedCodebook(saved, dataset, { carry = false } = {}) {
   if (saved.evaluationPurposes) fresh.evaluationPurposes = [...saved.evaluationPurposes];
   if (saved.instrument) fresh.instrument = structuredClone(saved.instrument);
   if (saved.improvements) fresh.improvements = structuredClone(saved.improvements);
+  if (saved.textThemes) fresh.textThemes = structuredClone(saved.textThemes);
+  if (saved.textReview && typeof saved.textReview === "object") fresh.textReview = Object.fromEntries(Object.entries(saved.textReview).filter(([k]) => keyMap[k]).map(([k, v]) => [keyMap[k], structuredClone(v)]));
   if (saved.calculationNotice) fresh.calculationNotice = saved.calculationNotice;
   if (saved.batch) fresh.batch = saved.batch;
   // 응답 시트 수가 달라졌으면(사전·사후 두 시트 ↔ 한 시트) 지난 조사 방식을 쓸 수 없다

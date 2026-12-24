@@ -2,12 +2,19 @@
 import { itemStats, numericStats, domainStats, npsStats, multiStats, respondentProfile } from "./items.js";
 import { crossAnalysis, numericCrossAnalysis, demographicAssociations } from "./cross.js";
 import { prepostAnalysis } from "./prepost.js";
-import { textAnalysis } from "./text.js";
+import { textAnalysis, DEFAULT_THEMES } from "./text.js";
+import { cleanThemes } from "./text-review.js";
 import { pearson } from "../stats/correlation.js";
 import { ols } from "../stats/regression.js";
 import { cronbachAlpha } from "../stats/reliability.js";
 import { mean } from "../stats/descriptive.js";
 import { josa } from "../narrative/josa.js";
+
+/** 주관식 문항 분석 — 담당자가 고친 분류는 이 부분만 다시 계산한다(store.js) */
+export function analyzeTexts(survey, codebook = survey.codebook, groups = null) {
+  const themes = [...DEFAULT_THEMES, ...cleanThemes(codebook.textThemes)];
+  return survey.texts.map(c => ({ key: c.key, label: c.label, ...textAnalysis(survey.values(c.key), { groups, themes, review: codebook.textReview?.[c.key] }) }));
+}
 
 /** scoreBasis: "exact"(반올림 전 평균으로 환산) | "rounded"(반올림 후 평균으로 환산) — 정렬·수준 판정·성과지표 판정은 여기서 정해진 환산 점수를 그대로 따른다 */
 export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact" } = {}) {
@@ -59,7 +66,7 @@ export function analyzeSurvey(survey, { textGroupKey = null, scoreBasis = "exact
     numericCross: numericCrossAnalysis(survey, survey.numerics, basis),
     associations: demographicAssociations(survey),
     prepost: prepostAnalysis(survey, basis),
-    text: survey.texts.map(c => ({ key: c.key, label: c.label, ...textAnalysis(survey.values(c.key), { groups }) })),
+    text: analyzeTexts(survey, survey.codebook, groups),
     correlation, regression, ipa,
   };
 }

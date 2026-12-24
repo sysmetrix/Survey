@@ -304,6 +304,18 @@ try {
   const pastKpi = await evaluate(`(async () => { const m = await import('./js/ui/store.js'); return { shown: document.querySelectorAll('.tbl.kpi .k-past').length, rows: (m.reportBlocks().find(b => b.caption === '지난 조사 대비 성과지표 실적')?.rows.length || 0) - 1 }; })()`, true);
   if (pastKpi.rows < 1 || pastKpi.shown !== pastKpi.rows) throw new Error(`성과지표 지난 실적이 예상과 다름 ${JSON.stringify(pastKpi)}`);
   results.push(`성과지표 지난 실적 OK (화면·보고서 ${pastKpi.rows}개)`);
+  // 주관식 분류를 직접 고치면 건수와 보고서에 반영된다
+  await evaluate(`location.hash = '#/dash/__text'`);
+  await waitFor(`document.querySelectorAll('.tx-row').length > 0`);
+  const textState = `import('./js/ui/store.js').then(m => { const t = m.compute().analysis.text[0]; return { negative: t.types.negative, reviewed: t.nReviewed, note: JSON.stringify(m.reportBlocks()).includes('건의 분류를 고쳤음') }; })`, textBefore = await evaluate(textState, true);
+  await evaluate(`(() => { const s = [...document.querySelectorAll('[data-change="tx-type"]')].find(x => x.value === 'positive'); s.value = 'negative'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`!!document.querySelector('[data-act="tx-reset"]')`);
+  await shot("5e-text-review");
+  const textAfter = await evaluate(textState, true);
+  if (textBefore.reviewed || !textAfter.reviewed || textAfter.negative !== textBefore.negative + textAfter.reviewed || !textAfter.note) throw new Error(`주관식 분류 고치기가 예상과 다름 ${JSON.stringify([textBefore, textAfter])}`);
+  await evaluate(`document.querySelector('[data-act="tx-reset"]').click()`);
+  await waitFor(`!document.querySelector('[data-act="tx-reset"]')`);
+  results.push(`주관식 분류 고치기 OK (같은 글 ${textAfter.reviewed}건에 적용, 보고서 반영, 되돌림)`);
 
   }
 

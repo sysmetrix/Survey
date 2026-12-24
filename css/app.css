@@ -774,6 +774,14 @@ details.admin-raw[open] > summary { margin-bottom: 8px; }
 .tab:hover { color: var(--text); background: var(--surface-2); }
 .tab.on { color: var(--brand-text); border-color: var(--brand); font-weight: 750; }
 .tabbody { padding-top: 18px; }
+.responses.tx-list { max-height: none; overflow: visible; } .responses.tx-list li.tx-row { display: grid; gap: 7px; padding: 11px 12px; } .responses.tx-list li:last-child { border-bottom: 0; }
+.tx-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.tx-text { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.tx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .tx-tools .in { width: auto; max-width: 100%; min-height: 32px; padding-block: 4px; font-size: 13px; }
+.tx-type.t-positive { color: var(--ok); font-weight: 700; } .tx-type.t-negative, .tx-type.t-suggestion { color: var(--bad); font-weight: 700; }
+.tx-theme-btn { white-space: normal; text-align: left; height: auto; min-height: 32px; }
+.tx-themes { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.tx-own { margin: 0 0 12px; } .tx-own-add { align-items: flex-end; } .tx-own-add .field { margin: 0; } .tx-own-add .grow { flex: 1 1 260px; min-width: 0; }
 .responses { list-style: none; padding: 0; max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); } .responses li { padding: 9px 12px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: baseline; }
 .empty-state { text-align: center; padding: 48px 24px; } .empty-state .row { justify-content: center; margin-top: 14px; }
 

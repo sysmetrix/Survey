@@ -134,9 +134,9 @@ function quoteReview(blocks) {
   const quotes = quoteItems(blocks);
   if (!quotes.length) return "";
   return `<h3 class="side-sep">내보내기 전 확인</h3>
-      <p class="small muted">응답자가 쓴 글 ${quotes.length}건이 그대로 실립니다. 이름·학교·별명처럼 누군지 알 수 있는 말이 있으면 눌러서 고치거나 빼세요. 발표 자료의 인용문은 발표 화면에서 따로 확인하세요.</p>
+      <p class="small muted">응답자가 쓴 글 ${quotes.length}건이 그대로 실립니다. 이름·학교·별명처럼 누군지 알 수 있는 말이 있으면 눌러서 고치거나 빼세요. 발표 자료의 인용문은 발표 화면에서 따로 확인하세요. 원문 화면에서 ‘싣지 않기’로 정하면 발표 자료에서도 빠집니다.</p>
       <div class="edited-list">${quotes.map(q => { const plain = stripInlineMarks(q.text); return `<button type="button" class="edited-item" data-act="jump-edit" data-key="${esc(q.key)}">${esc(plain.length > 44 ? plain.slice(0, 44) + "…" : plain)}${icon("right", 14)}</button>`; }).join("")}</div>
-      <button class="btn sm sub" data-act="hide-quotes">인용문 모두 빼기</button>`;
+      <div class="row gap wrap"><button class="btn sm sub" data-act="goto" data-to="dash" data-sub="__text">다른 의견으로 바꾸기</button><button class="btn sm sub" data-act="hide-quotes">인용문 모두 빼기</button></div>`;
 }
 
 export function render() {

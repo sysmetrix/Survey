@@ -23,8 +23,8 @@ export function projectToJson(state, { includeData = false } = {}) {
 
 /**
  * '같은 설문, 새 자료': 지난 작업에서 이어받을 것만 남긴다.
- * 남김 — 문항 설정·영역·성과지표와 목표값·논리모형·서식·숨긴 장·불성실 응답 처리.
- * 비움 — 지난 결과를 적은 것(고친 문장·숨긴 문장·발표 편집·보고서 제목·직접 입력한 실적·개선 과제·확정한 응답자 짝·원자료).
+ * 남김 — 문항 설정·영역·성과지표와 목표값·직접 추가한 주관식 주제·논리모형·서식·숨긴 장·불성실 응답 처리.
+ * 비움 — 지난 결과를 적은 것(고친 문장·숨긴 문장·발표 편집·보고서 제목·직접 입력한 실적·개선 과제·주관식 분류를 고친 내용·확정한 응답자 짝·원자료).
  */
 export function prepareCarryOver(project) {
   const p = structuredClone(project);
@@ -34,7 +34,7 @@ export function prepareCarryOver(project) {
   p.report = { overrides: {}, overrideBase: {}, hidden: [], hiddenChapters: p.report?.hiddenChapters || [] };
   p.present = { hidden: [], overrides: { bySlide: {}, customSlides: {} }, order: null };
   if (p.codebook) {
-    delete p.codebook.improvements; delete p.codebook.batch;
+    delete p.codebook.improvements; delete p.codebook.batch; delete p.codebook.textReview;
     if (p.codebook.pairing) p.codebook.pairing.confirmed = {};
   }
   return p;

@@ -1,6 +1,7 @@
 // 분석 결과 → 보고서 블록 (규칙 기반 개조식 서술)
 import { levelWord, f1, f2, f2b, signed, pText, statParen, statNum, statCell, sigPhrase, sigStar, sigP, isSig, testsDisagree, meanOnlySig, effectNameOf, ciText, DEFAULT_THRESHOLDS, topNames } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
+import { DEFAULT_THEMES } from "../analysis/text.js";
 import { literal } from "./inline-marks.js";
 import { shortLabel } from "../model/detect.js";
 import { pastTrendSeries } from "../analysis/past-compare.js";
@@ -605,12 +606,12 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   }
 
   // ───── Ⅶ. 주관식 응답 분석 ─────
-  const texts = A.text.filter(tx => tx.nSubstantive > 0);
+  const texts = A.text.filter(tx => tx.nSubstantive > 0), nReviewed = texts.reduce((s, tx) => s + (tx.nReviewed || 0), 0);
   if (texts.length) {
     push(H(1, "주관식 응답 분석"));
     texts.forEach(tx => {
       push(H(2, tx.label));
-      const ty = tx.types;
+      const ty = tx.types, added = tx.themeList.length - DEFAULT_THEMES.length;
       const tb = [B(`text.${tx.key}.types`, 1, `유효 응답 ${tx.nSubstantive}건(무응답·‘없음’ 제외) 중 긍정 의견 ${ty.positive}건, 개선 요구·건의 ${ty.negative + ty.suggestion}건, 기타 ${ty.neutral}건`)];
       if (tx.themes.length) tb.push(B(`text.${tx.key}.themes`, 1, `주요 언급 주제: ${tx.themes.slice(0, 3).map(th => `${th.name}(${th.n}건)`).join(", ")}`));
       if (tx.keywords.length) tb.push(B(`text.${tx.key}.kw`, 1, `주요 키워드: ${tx.keywords.slice(0, 8).map(k => k.word).join(", ")}`));
@@ -622,8 +623,9 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         columns: [{ weight: 2.2, align: "LEFT" }, { weight: 1 }, { weight: 1 }, { weight: 1 }, { weight: 1 }],
         rows: [["주제", "언급 건수", "비율", "긍정", "개선 요구"].map(cellH), ...tx.themes.map(th => [{ text: th.name, align: "LEFT" }, String(th.n), f1(th.pct), String(th.positive), String(th.negative)])],
         notes: [
-          "주: 미리 정한 8개 주제의 키워드 일치로 분류하는 규칙 기반 자동 분류로, 사람이 직접 읽고 분류한 것보다 정확도가 낮을 수 있고 한 응답이 여러 주제에 포함될 수 있음. 원문·대표 의견 검토를 권장함",
-          tx.unclassified ? `주: 유효 응답 ${tx.nSubstantive}건 중 ${tx.unclassified}건(${f1(tx.unclassified / tx.nSubstantive * 100)}%)은 위 8개 주제 중 어느 것에도 해당하지 않아 표에서 빠짐` : null,
+          `주: 미리 정한 8개 주제${added ? `와 담당자가 추가한 ${added}개 주제` : ""}의 키워드 일치로 분류하는 규칙 기반 자동 분류로, 사람이 직접 읽고 분류한 것보다 정확도가 낮을 수 있고 한 응답이 여러 주제에 포함될 수 있음. 원문·대표 의견 검토를 권장함`,
+          tx.nReviewed ? `주: 담당자가 원문을 보고 ${tx.nReviewed}건의 분류를 고쳤음` : null,
+          tx.unclassified ? `주: 유효 응답 ${tx.nSubstantive}건 중 ${tx.unclassified}건(${f1(tx.unclassified / tx.nSubstantive * 100)}%)은 위 ${8 + added}개 주제 중 어느 것에도 해당하지 않아 표에서 빠짐` : null,
         ].filter(Boolean),
       });
     });
@@ -700,7 +702,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   const ppMulti = P && (P.items.length >= 2 || P.numericItems?.length >= 2 || P.domains.filter(d => d.id !== "ALL").length >= 2);
   if (crossMulti || ppMulti) cau.push(B("c.multi", 1, `${[ppMulti && "사전·사후 문항·영역별 변화", crossMulti && "응답자 특성별 비교"].filter(Boolean).join("와 ")}는 여러 검정을 반복한 결과이므로, 우연히 유의하게 나타날 가능성을 줄이기 위해 본문의 유의성 판단과 * 표시는 Holm 보정 유의확률 기준임${crossMulti ? "(부록에 보정 전 p와 Holm·BH 보정값 함께 제시)" : ""}`));
   if (allCrossUse.some(c => c.rows.some(r => r.smallGroupN) || c.total?.smallGroupN)) cau.push(B("c.smalln", 1, "응답자 특성별 비교 중 일부는 집단 인원이 10명 미만으로 결과를 신중히 해석할 필요가 있음"));
-  if (texts.length) cau.push(B("c.text", 1, "주관식 분류는 규칙 기반 자동 분류 결과이므로 원문 검토와 병행 필요"));
+  if (texts.length) cau.push(B("c.text", 1, nReviewed ? `주관식 분류는 규칙 기반 자동 분류에서 담당자가 ${nReviewed}건을 고친 결과이므로 원문과 함께 해석할 필요가 있음` : "주관식 분류는 규칙 기반 자동 분류 결과이므로 원문 검토와 병행 필요"));
   if (P?.retrospective) cau.push(B("c.retro", 1, RETRO_NOTE));
   if (cau.length) { push(H(2, "해석 시 유의사항")); bullets(cau); }
 
