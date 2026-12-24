@@ -530,6 +530,21 @@ try {
   const after = await evaluate(pick, true);
   if (after[0] || !after[1] || after[3] !== 40 || after[4]) throw new Error("점수 방향·척도 범위 고치기가 맞지 않음: " + JSON.stringify(after));
   results.push("부정 문항 뒤집기·되돌리기, 척도 범위에 맞춘 보기 점수, 같은 답 합치기 OK");
+
+  // 세 가지 보기는 3점, 100점 만점 문항은 100점 척도로 읽고, 다른 문항과 반대로 움직이는 문항은 뒤집기 전에 확인을 받는다
+  await evaluate(`(async () => { const m = await import('./js/ui/store.js'), { matrixToSheet } = await import('./js/io/parse.js');
+    const w = ['불만족', '보통', '만족'], rows = Array.from({ length: 48 }, (_, i) => { const k = i % 4; return [2 + k, 2 + (k + (i % 5 === 0)) % 4, 2 + k, 5 - k, 55 + k * 15, w[i % 3]]; });
+    m.loadDataset({ fileName: '세단계.xlsx', source: 'file', sheets: [matrixToSheet('응답', [['내용이 알찼다', '강사가 친절했다', '또 오고 싶다', '시간이 아까웠다', '안전 관리 (100점 만점)', '식사'], ...rows])] }); location.hash = '#/load'; })()`, true);
+  await sleep(300);
+  await evaluate(`location.hash = '#/setup'`);
+  await waitFor(`document.querySelector('.warnings')?.textContent.includes('3점 척도로 계산') && document.querySelector('.warnings').textContent.includes('다른 문항의 점수가 높을수록 낮습니다')`);
+  await evaluate(`document.querySelector('[data-act="column-select"][data-key="s0c3"]').click()`);
+  await waitFor(`!!document.querySelector('.review-box [data-act="col-flip"][data-key="s0c3"]')`);
+  await evaluate(`document.querySelector('.review-box [data-act="col-flip"][data-key="s0c3"]').click()`);
+  await waitFor(`!document.querySelector('.warnings')?.textContent.includes('다른 문항의 점수가 높을수록 낮습니다')`);
+  const kinds = await evaluate(`import('./js/ui/store.js').then(m => { const c = m.state.codebook.columns, A = m.compute().analysis; return [c[3].reverse, c[4].scale.max, A.items[4].top2, c[5].scale.max, Math.round(A.items[5].top2)]; })`, true);
+  if (JSON.stringify(kinds) !== "[true,100,50,3,33]") throw new Error("3점·100점 문항 읽기가 맞지 않음: " + JSON.stringify(kinds));
+  results.push("3점·100점 문항 읽기, 반대로 움직이는 문항 확인 OK");
   }
 
   if (part("a11y")) {

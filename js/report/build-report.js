@@ -11,7 +11,7 @@ import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
 import { kpiDigits, METRICS, shownRate, kpiRateText, targetText } from "../evaluation/kpi.js";
-import { choiceItems, score100, currentNps, npsTimeTag, npsHeadline } from "../analysis/items.js";
+import { choiceItems, score100, currentNps, npsTimeTag, npsHeadline, bandNote } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
 import { koDate, round } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
@@ -30,6 +30,9 @@ const SHOWN_LABELS = {
   satis7: ["매우 불만족", "불만족", "약간 불만족", "보통", "약간 만족", "만족", "매우 만족"],
   help5: ["전혀 도움이 되지 않았다", "도움이 되지 않았다", "보통", "도움이 되었다", "매우 도움이 되었다"],
   quality5: ["매우 미흡", "미흡", "보통", "우수", "매우 우수"],
+  agree_3: ["그렇지 않다", "보통", "그렇다"], satis_3: ["불만족", "보통", "만족"], help_3: ["도움이 되지 않았다", "보통", "도움이 되었다"], quality_3: ["미흡", "보통", "우수"], need_3: ["필요 없다", "보통", "필요하다"],
+  mood_3: ["별로", "보통", "좋음"], taste_3: ["맛없다", "보통", "맛있다"], fun_3: ["재미없다", "보통", "재미있다"],
+  mood5: ["매우 별로", "별로", "보통", "좋음", "매우 좋음"], taste5: ["매우 맛없다", "맛없다", "보통", "맛있다", "매우 맛있다"], fun5: ["매우 재미없다", "재미없다", "보통", "재미있다", "매우 재미있다"],
   freq5: ["전혀 없다", "거의 없다", "가끔", "자주", "항상"],
   agree4_en: ["Strongly disagree", "Disagree", "Agree", "Strongly agree"],
   agree5_en: ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"],
@@ -153,7 +156,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     sum.push(B("sum.kpi", 1, !s.measured ? `□ 설정한 목표의 달성 요약: 달성 여부를 판정할 수 있는 지표 없음(목표 미설정 ${s.unsetTarget}개, 측정 불가 ${s.unmeasured}개)` : `□ 설정한 목표의 달성 요약: 판정 가능한 ${s.measured}개 중 **${s.achieved}개 달성**${s.mostly ? `, ${s.mostly}개 대체로 달성` : ""}${s.notAchieved ? `, ${s.notAchieved}개 미달성` : ""}${s.unsetTarget ? `, ${s.unsetTarget}개 목표 없이 측정` : ""}${s.unmeasured ? `, ${s.unmeasured}개 측정 불가` : ""}`, true));
   }
   if (ALLP) sum.push(B("sum.prepost", 1, `□ 성과 변화: 사전 ${f2(ALLP.mPre)}점 → 사후 ${f2(ALLP.mPost)}점(**${signed(ALLP.diff)}점**), ${sigPhrase(ALLP.primary.p)}`));
-  if (overall) sum.push(B("sum.overall", 1, `□ 만족도: ${overall.label} 평균 ${f2(overall.mean)}점(100점 환산 **${f2(overall.score100)}점**)으로 ${levelWord(overall.score100, t)}임`));
+  if (overall) sum.push(B("sum.overall", 1, `□ 만족도: ${overall.label} 평균 ${overall.min === 0 && overall.max === 100 ? `**${f2(overall.score100)}점**(100점 만점)` : `${f2(overall.mean)}점(100점 환산 **${f2(overall.score100)}점**)`}으로 ${levelWord(overall.score100, t)}임`));
   else if (tot && Number.isFinite(tot.score100)) sum.push(B("sum.total", 1, `□ ${satis ? "만족도: 척도" : "척도 문항: 척도"} 문항 전체 평균 100점 환산 **${f2(tot.score100)}점**으로 ${levelWord(tot.score100, t)}임`));
   const nps0 = currentNps(A.nps)[0];
   if (nps0) sum.push(B("sum.nps", 1, `□ ${npsHeadline(nps0, A.nps)}: ${signed(nps0.nps, 1)}점`, true));
@@ -211,6 +214,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   // ───── Ⅱ. 조사 개요 ─────
   push(H(1, "조사 개요"));
   const scaleCols = A.items.map(it => colOf(it.key)).filter(Boolean);
+  const band = bandNote(A.items);
   const scaleRanges = [...new Set([...scaleCols.map(c => c.scale), ...(scaleCols.length ? [] : (P?.items || []).map(i => i.scale))].filter(Boolean).map(s => `${s.min}~${s.max}점`))];
   const parts = [
     A.items.length && `척도 문항 ${A.items.length}개`, A.numerics?.length && `연속형 수치 문항 ${A.numerics.length}개`, P && `사전·사후 척도 문항 ${P.items.length}쌍`, P?.numericItems?.length && `사전·사후 연속형 수치 ${P.numericItems.length}쌍`,
@@ -222,7 +226,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   ];
   if (P?.matching) ov.push(B("s.match", 2, `사전·사후 매칭 ${P.matching.pairs}명(사전만 응답 ${P.matching.preOnly}명, 사후만 응답 ${P.matching.postOnly}명) · 매칭 기준: ${P.matching.keyDesc}`, true));
   ov.push(B("s.items", 1, `조사 내용: ${parts.join(", ")}`, true));
-  if (scaleRanges.length) ov.push(B("s.scale", 1, `척도: ${scaleRanges.join(", ")}(점수가 높을수록 긍정)`, true), B("s.score100", 2, `100점 환산 점수 = (평균 - 최소점) ÷ (최대점 - 최소점) × 100${A.meta.scoreBasis === "rounded" ? "(표에 적힌 소수 둘째 자리 평균으로 계산)" : "(반올림 전 평균으로 계산)"}, 긍정응답률 = 상위 2개 척도 응답 비율`, true));
+  if (scaleRanges.length) ov.push(B("s.scale", 1, `척도: ${scaleRanges.join(", ")}(점수가 높을수록 긍정)`, true), B("s.score100", 2, `100점 환산 점수 = (평균 - 최소점) ÷ (최대점 - 최소점) × 100${A.meta.scoreBasis === "rounded" ? "(표에 적힌 소수 둘째 자리 평균으로 계산)" : "(반올림 전 평균으로 계산)"}, 긍정응답률 = 상위 2개 척도 응답 비율${band ? `(${band})` : ""}`, true));
   const revItems = [...new Map(CB.columns.filter(c => c.role === "likert" && c.reverse && (A.items.some(i => i.key === c.key) || P?.items.some(i => i.pre === c.key || i.post === c.key))).map(c => [c.label, c])).values()];
   if (revItems.length) ov.push(B("s.reverse", 2, `점수가 높을수록 긍정이 되도록 뒤집어 계산한 문항 ${revItems.length}개: ${revItems.slice(0, 5).map(i => q(i.label)).join(", ")}${revItems.length > 5 ? " 등" : ""}`, true));
   if (A.reliability && Number.isFinite(A.reliability.alpha)) {
@@ -435,7 +439,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       if (high.length) ib.push(B("sat.high", 2, `높은 수준(${t.level[1]}점 이상): ${high.map(i => q(reverseTag(i))).join(", ")}`));
       if (low.length) ib.push(B("sat.low", 2, `보통 이하(${t.level[2]}점 미만, 개선 검토 필요): ${low.map(i => q(reverseTag(i))).join(", ")}`));
       const neg = detailItems.filter(i => i.bottom2 >= 20);
-      if (neg.length) ib.push(B("sat.neg", 2, `부정응답(하위 2개 척도)이 20% 이상인 문항: ${neg.map(i => `${q(reverseTag(i))}(${f1(i.bottom2)}%)`).join(", ")}`));
+      if (neg.length) ib.push(B("sat.neg", 2, `부정응답${band ? "" : "(하위 2개 척도)"}이 20% 이상인 문항: ${neg.map(i => `${q(reverseTag(i))}(${f1(i.bottom2)}%)`).join(", ")}`));
     }
     bullets(ib);
     const rows = [["문항", "n", "평균", "표준편차", "100점 환산", "긍정응답률(%)", "부정응답률(%)"].map(cellH)];
@@ -443,7 +447,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
     if (overall) rows.push(itemRow(overall, "sub"));
     detailItems.forEach(it => rows.push(itemRow(it, null)));
     if (tot && Number.isFinite(tot.score100)) rows.push([{ text: "세부 문항 전체", align: "LEFT", shade: "total", bold: true }, { text: String(tot.n), shade: "total" }, { text: f2(tot.mean), shade: "total" }, { text: "-", shade: "total" }, { text: f2(tot.score100), shade: "total", bold: true }, { text: f1(tot.top2), shade: "total" }, { text: "-", shade: "total" }]);
-    push({ type: "table", caption: satis ? "문항별 만족도" : "문항별 점수", unit: "(단위: 명, 점, %)", columns: [{ weight: 3.2, align: "LEFT" }, { weight: 0.8 }, { weight: 0.9 }, { weight: 1 }, { weight: 1.1 }, { weight: 1.2 }, { weight: 1.2 }], rows, notes: ["주: 문항은 100점 환산 점수가 높은 순으로 정렬, 긍정응답률은 상위 2개 척도, 부정응답률은 하위 2개 척도 응답 비율", tot && Number.isFinite(tot.score100) && !Number.isFinite(tot.mean) && "주: 척도 범위가 다른 문항이 섞여 전체 원점수 평균은 내지 않고(-) 100점 환산 점수로만 합침", A.meta.scoreBasis === "rounded" ? "주: 100점 환산은 표에 적힌 평균(소수 둘째 자리로 반올림한 값)으로 계산했으며, 정렬·수준 판정·성과지표 판정도 이 값을 기준으로 함" : "주: 100점 환산은 반올림 전 평균으로 계산하므로, 표의 평균(소수 둘째 자리)으로 직접 환산한 값과 ±0.1점 안팎 차이가 날 수 있음"].filter(Boolean) });
+    push({ type: "table", caption: satis ? "문항별 만족도" : "문항별 점수", unit: "(단위: 명, 점, %)", columns: [{ weight: 3.2, align: "LEFT" }, { weight: 0.8 }, { weight: 0.9 }, { weight: 1 }, { weight: 1.1 }, { weight: 1.2 }, { weight: 1.2 }], rows, notes: ["주: 문항은 100점 환산 점수가 높은 순으로 정렬, 긍정응답률은 상위 2개 척도, 부정응답률은 하위 2개 척도 응답 비율" + (band ? `(${band})` : ""), tot && Number.isFinite(tot.score100) && !Number.isFinite(tot.mean) && "주: 척도 범위가 다른 문항이 섞여 전체 원점수 평균은 내지 않고(-) 100점 환산 점수로만 합침", A.meta.scoreBasis === "rounded" ? "주: 100점 환산은 표에 적힌 평균(소수 둘째 자리로 반올림한 값)으로 계산했으며, 정렬·수준 판정·성과지표 판정도 이 값을 기준으로 함" : "주: 100점 환산은 반올림 전 평균으로 계산하므로, 표의 평균(소수 둘째 자리)으로 직접 환산한 값과 ±0.1점 안팎 차이가 날 수 있음"].filter(Boolean) });
     if (detailItems.length) push({ type: "figure", caption: `문항별 ${satis ? "만족도" : "점수"}(100점 환산)`, chart: { kind: "hbar", data: detailItems.map(i => ({ label: reverseTag(i), value: i.score100 })), opts: { max: 100, refValue: tot?.score100 ?? null, refLabel: "평균", unit: "점", valueFmt: f2 } } });
     // 분포: 보기가 같은 문항끼리 그림 하나 (가장 흔한 척도 범위만)
     const distGroups = labelGroups([overall, ...detailItems].filter(Boolean), colOf);
@@ -773,7 +777,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   push({ type: "table", caption: "주요 산식 정의", compact: true, columns: [{ weight: 1.6, align: "LEFT" }, { weight: 4, align: "LEFT" }], rows: [
     [cellH("지표"), cellH("산식·기준")],
     ["100점 환산 점수", "(평균 - 척도 최소점) ÷ (척도 최대점 - 척도 최소점) × 100"],
-    ["긍정응답률(Top2)", "상위 2개 척도 응답 수 ÷ 유효 응답 수 × 100"],
+    ["긍정응답률(Top2)", `상위 2개 척도 응답 수 ÷ 유효 응답 수 × 100${band ? `(${band})` : ""}`],
     ["순추천지수(NPS)", "추천(9~10점) 비율 - 비추천(0~6점) 비율"],
     ["달성률", "실적 ÷ 목표 × 100 (하향 지표: {1 - (실적 - 목표) ÷ |목표|} × 100)"],
     ["효과크기 d·g", "평균 차이 ÷ 표준편차 (0.2 작음, 0.5 중간, 0.8 큼)"],

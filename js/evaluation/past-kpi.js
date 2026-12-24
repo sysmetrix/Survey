@@ -1,7 +1,7 @@
 // 성과지표의 지난 조사 실적 (DOM 비의존): 지난 응답을 읽을 때 지표로 쓸 수 있는 값을 kpiActual 로 미리 계산해 두고, 원자료는 남기지 않는다.
 // 같은 문항·척도·점수 방향·계산식일 때만 견주도록 조건을 요약한 표시(signature)로 찾는다.
 import { METRICS, kpiActual, kpiDigits, resolveTarget, choiceOf, cleanOptions, pickOptions, optionKey } from "./kpi.js";
-import { currentNps } from "../analysis/items.js";
+import { currentNps, positiveBand } from "../analysis/items.js";
 import { normKey } from "../model/detect.js";
 import { hash, round } from "../core/util.js";
 import { MIN_SHOWN_N } from "../narrative/small-groups.js";
@@ -35,6 +35,8 @@ export function kpiSignature(kpi, A, codebook) {
     how = `${tgt.type === "items" ? "items" : "group"}|${A.meta.design}|${P.unpaired ? "unpaired" : "paired"}`;
   }
   if (!keys.length) return null;
+  // 3점·100점 문항의 긍정응답률은 세는 기준이 달라져, 예전 기준으로 저장한 값과 견주지 않는다
+  if (kpi.metric === "top2" && keys.some(key => positiveBand(codebook.columns.find(c => c.key === key).scale).kind !== "two")) how = "band";
   const parts = keys.map(key => { const c = codebook.columns.find(x => x.key === key); return [normKey(c.header), codebook.sheets?.[c.sheet]?.role || "", c.time || "", c.role === "likert" ? `${c.scale?.min}~${c.scale?.max}` : "", c.reverse ? "R" : ""].join("|"); });
   return { sig: hash(JSON.stringify([kpi.metric, how, parts.sort()])), keys };
 }
@@ -66,8 +68,10 @@ export function kpiValues(A, codebook, kpis = [], unfit = new Set()) {
   // 보기 선택 비율: 보기 하나씩, 보기가 적으면 묶음까지 미리 계산해 나중에 만든 지표에도 지난 실적이 나오게 한다
   const chosen = kpis.filter(k => k.metric === "optionRate").map(k => cleanOptions(k.options)).filter(x => x.length);
   cols.filter(c => ["single", "multi"].includes(c.role)).forEach(c => {
-    const names = (choiceOf(A, c.key)?.options || []).filter(o => !o.other).map(o => o.option).slice(0, 15);
-    const sets = names.length <= 7 ? Array.from({ length: 2 ** names.length - 1 }, (_, i) => names.filter((_, k) => (i + 1) >> k & 1)) : names.map(x => [x]);
+    const names = (choiceOf(A, c.key)?.options || []).filter(o => !o.other).map(o => o.option).slice(0, 30);
+    // 하나만 고르는 문항의 묶음은 보기별 비율을 더해 구하므로(pastValue) 보기가 많으면 하나씩만, 복수응답은 두 개씩 묶은 것까지 둔다
+    const pairs = c.role === "multi" ? names.slice(0, 15).flatMap((a, i) => names.slice(i + 1, 15).map(b => [a, b])) : [];
+    const sets = names.length <= 7 ? Array.from({ length: 2 ** names.length - 1 }, (_, i) => names.filter((_, k) => (i + 1) >> k & 1)) : [...names.map(x => [x]), ...pairs];
     [...sets, ...chosen].forEach(options => add({ metric: "optionRate", targetRef: `@item:${c.key}`, options }));
   });
   kpis.filter(k => !String(k.targetRef || "").startsWith("@")).forEach(add);   // 여러 문항을 쉼표로 묶은 지표
@@ -82,6 +86,15 @@ export function cleanKpiValues(x) {
 /** 지난 조사에 지표 값이 없거나(이전 버전에서 저장) 환산 방식이 달라 지난 실적을 쓸 수 없는지 */
 export const kpiValuesStale = (past, basis, kpis = []) => !past.kpi || past.kpi.basis !== basis || (!past.kpi.options && kpis.some(k => k.metric === "optionRate"));
 
+/** 지난 조사에 저장된 지표 값. 하나만 고르는 문항에서 묶은 보기의 값이 없으면 보기별 비율을 더한다(한 사람이 두 번 세어지지 않음) */
+function pastValue(map, kpi, A, codebook) {
+  const s = kpiSignature(kpi, A, codebook);
+  if (s && map.has(s.sig)) return map.get(s.sig);
+  if (!s || kpi.metric !== "optionRate" || codebook.columns.find(c => c.key === s.keys[0])?.role !== "single") return NaN;
+  const { found, absent } = pickOptions(kpi.options, choiceOf(A, s.keys[0]).raw), each = [...found.map(o => o.option), ...absent];
+  return each.length > 1 ? each.reduce((sum, option) => { const one = kpiSignature({ ...kpi, options: [option] }, A, codebook); return sum + (one && map.has(one.sig) ? map.get(one.sig) : NaN); }, 0) : NaN;
+}
+
 /**
  * 성과지표에 지난 실적을 붙인 사본. pastActuals 는 최근 → 이전 조사 순서.
  * 담당자가 적은 '전년 실적'이 있으면 바로 앞 조사의 값으로 그 숫자를 쓴다
@@ -91,7 +104,7 @@ export function withPastActuals(kpis, surveys, A, codebook) {
   if (!surveys.length) return kpis;
   const maps = surveys.map(s => new Map(kpiValuesStale(s, A.meta.scoreBasis) ? [] : s.kpi.list.map(x => [x.k, x.v])));
   return kpis.map(k => {
-    const s = kpiSignature(k, A, codebook), auto = maps.map(m => (s && m.has(s.sig) ? m.get(s.sig) : NaN));
+    const auto = maps.map(m => pastValue(m, k, A, codebook));
     const typed = k.prevActual === null || k.prevActual === undefined || k.prevActual === "" ? NaN : Number(k.prevActual);
     return { ...k, pastActuals: [fin(typed) ? typed : auto[0], ...auto.slice(1)], pastTyped: fin(typed), prevActual: fin(typed) ? k.prevActual : fin(auto[0]) ? round(auto[0], 2) : k.prevActual ?? null };
   });

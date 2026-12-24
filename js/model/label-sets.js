@@ -73,6 +73,24 @@ export const LABEL_SETS = [
       ["자주", "자주있다", "자주있음", "자주한다", "자주그렇다"], ["항상", "매우자주", "항상한다", "늘", "항상있다", "항상있음", "매우자주있다", "매우자주있음", "항상그렇다"],
     ],
   },
+  // ── 3단계 ── needN: 5단계 보기의 가운데 셋과 문구가 같아, 응답이 이만큼 있어도 양 끝 답이 하나도 없을 때만 3단계로 본다
+  { id: "agree_3", family: "agree", name: "동의(3점)", min: 1, max: 3, needN: 30, levels: [["그렇지않다", "아니다", "그렇지않음", "동의하지않음", "아님"], ["보통이다", "보통", "그저그렇다", "중간"], ["그렇다", "그렇음", "동의함", "동의"]] },
+  { id: "satis_3", family: "satis", name: "만족(3점)", min: 1, max: 3, needN: 30, levels: [["불만족", "불만", "불만족한다", "불만족함"], ["보통", "보통이다", "그저그렇다"], ["만족", "만족한다", "만족함"]] },
+  { id: "help_3", family: "help", name: "도움(3점)", min: 1, max: 3, needN: 30, levels: [["도움이되지않았다", "도움안됨", "도움이안됨"], ["보통이다", "보통"], ["도움이되었다", "도움됨", "도움이됨"]] },
+  { id: "quality_3", family: "quality", name: "평가(3점)", min: 1, max: 3, needN: 30, levels: [["나쁘다", "나쁨", "미흡", "아쉬움"], ["보통", "보통이다"], ["좋다", "좋음", "우수"]] },
+  { id: "need_3", family: "need", name: "필요(3점)", min: 1, max: 3, needN: 30, levels: [["필요하지않다", "필요없음", "필요없다", "불필요"], ["보통", "보통이다"], ["필요", "필요함", "필요하다"]] },
+  { id: "mood5", family: "mood", name: "느낌(5점)", min: 1, max: 5, levels: [
+    ["완전별로", "매우별로", "아주별로", "정말별로", "최악", "최악이다", "최악이었다"], ["별로", "별로다", "별로예요", "별로에요", "별로였다", "별로였어요"],
+    ["그냥", "그냥그래", "그냥그래요", "그냥그렇다", "그냥그랬다", "그저그래", "그저그래요", "그저그렇다", "그저그랬다", "보통", "보통이다", "보통이에요", "보통이었다"],
+    ["좋음", "좋아요", "좋았다", "좋았어요", "좋다"], ["완전좋음", "완전좋아요", "완전좋았다", "매우좋음", "매우좋아요", "아주좋음", "아주좋아요", "아주좋았다", "정말좋았다", "최고", "최고예요", "최고다"]] },
+  { id: "mood_3", family: "mood", name: "느낌(3점)", min: 1, max: 3, levels: [
+    ["별로", "별로다", "별로예요", "별로에요", "별로였다", "별로였어요", "안좋음", "안좋았다", "안좋았어요", "싫음", "싫어요", "싫었다", "나쁨", "나빴다", "나빴어요"],
+    ["그냥", "그냥그래", "그냥그래요", "그냥그렇다", "그냥그랬다", "그저그래", "그저그래요", "그저그렇다", "그저그랬다", "그럭저럭", "보통", "보통이다", "보통이에요", "보통이었다"],
+    ["좋음", "좋아요", "좋았다", "좋았어요", "좋다"]] },
+  { id: "taste5", family: "taste", name: "맛(5점)", min: 1, max: 5, levels: [["매우맛없다", "매우맛없음", "아주맛없다"], ["맛없다", "맛없음", "맛없었다", "맛없어요"], ["보통", "보통이다", "보통이에요"], ["맛있다", "맛있음", "맛있었다", "맛있어요"], ["매우맛있다", "매우맛있음", "아주맛있다"]] },
+  { id: "taste_3", family: "taste", name: "맛(3점)", min: 1, max: 3, needN: 10, levels: [["맛없다", "맛없음", "맛없었다", "맛없어요"], ["보통", "보통이다", "보통이에요", "그냥그렇다"], ["맛있다", "맛있음", "맛있었다", "맛있어요"]] },
+  { id: "fun5", family: "fun", name: "재미(5점)", min: 1, max: 5, levels: [["매우재미없다", "매우재미없음", "매우재미없었다", "전혀재미없었다"], ["재미없다", "재미없음", "재미없었다", "재미없었어요"], ["보통", "보통이다", "보통이었다", "보통이에요"], ["재미있다", "재미있음", "재미있었다", "재미있었어요"], ["매우재미있다", "매우재미있음", "매우재미있었다", "아주재미있었다"]] },
+  { id: "fun_3", family: "fun", name: "재미(3점)", min: 1, max: 3, needN: 10, levels: [["재미없다", "재미없음", "재미없었다", "재미없었어요"], ["보통", "보통이다", "보통이었다", "보통이에요", "그저그랬다"], ["재미있다", "재미있음", "재미있었다", "재미있었어요"]] },
   // ── 영문 (타입폼·탈리폼 등 영문 보기) ──
   {
     id: "agree5_en", family: "agree_en", name: "동의(5점, 영문)", min: 1, max: 5, levels: [
@@ -117,6 +135,7 @@ const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩";
 /** 라벨 정규화: 앞 번호·원문자·뒤에 붙은 점수("(5점)")·공백·구두점 제거, 소문자 */
 export function normLabel(v) {
   return halfWidth(v)
+    .replace(/^[\s\p{Extended_Pictographic}\uFE0F\u200D]+(?=[^\s\p{Extended_Pictographic}\uFE0F\u200D])|(?<=[가-힣A-Za-z)])[\s\p{Extended_Pictographic}\uFE0F\u200D]+$/gu, "")   // "😊 좋음"
     .replace(/^\s*\d{1,2}\s*점?\s*\((?!\s*\d+\s*점?\s*\))(.+)\)\s*$/, "$1")   // "5 (매우 그렇다)"
     .replace(/(\D)\s*[(\[]\s*\d{1,2}\s*점?\s*[)\]]\s*$/, "$1")   // "매우 그렇다(5점)"
     .replace(/^\s*[(\[]?\s*\d{1,2}\s*[)\].:점]\s*/, "")
@@ -156,6 +175,7 @@ export function mapWithSet(values, set) {
  *  1) 일치율 높은 순 2) 관측 보기 수가 세트 단계 수와 딱 맞는 세트(예: '보통' 없는 4단계 → 4점) 3) 사전 순서(5점 우선)
  * @returns {{set, map: Map<string, number>, coverage: number, distinct: number, ambiguous: boolean, missing: string[]} | null}
  *   ambiguous: 5점으로 판정했으나 중간(보통) 응답이 없어 4점일 가능성도 있음
+ *   three: 5점 척도의 가운데 세 보기일 가능성도 있는 3점 척도
  *   missing: 모름·해당 없음 등 결측 후보 원문(일치율 계산에서 제외)
  */
 export function matchLabelSet(values, minCoverage = 0.8, sets = LABEL_SETS) {
@@ -168,7 +188,8 @@ export function matchLabelSet(values, minCoverage = 0.8, sets = LABEL_SETS) {
     const map = mapWithSet(vals, set);
     const hit = vals.filter(v => map.has(v)).length;
     const coverage = hit / vals.length;
-    if (coverage >= minCoverage && map.size) cands.push({ set, map, coverage, distinct: new Set(map.values()).size, order });
+    // 3단계 세트는 '아주 좋음'처럼 다른 보기가 섞이면 5단계 보기의 일부일 수 있어 거의 다 맞을 때만 쓴다
+    if (coverage >= (set.levels.length === 3 ? Math.max(minCoverage, 0.97) : minCoverage) && map.size && !(set.needN && (vals.length < set.needN || new Set(map.values()).size < set.levels.length))) cands.push({ set, map, coverage, distinct: new Set(map.values()).size, order });
   });
   if (!cands.length) return null;
   const full = c => (c.distinct === c.set.levels.length ? 1 : 0);
@@ -178,6 +199,8 @@ export function matchLabelSet(values, minCoverage = 0.8, sets = LABEL_SETS) {
   const mid = Number.isInteger((k - 1) / 2) ? best.set.min + (k - 1) / 2 : null;
   const midSeen = mid !== null && [...best.map.values()].includes(mid);
   best.ambiguous = mid !== null && !midSeen && cands.some(c => c !== best && c.set.family === best.set.family && c.set.levels.length !== k && c.coverage === best.coverage);
+  best.three = best.set.needN >= 30;
+  if (best.three) best.ambiguous = true;
   best.missing = missing;
   return best;
 }

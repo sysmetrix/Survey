@@ -58,14 +58,14 @@ test("같은 보기를 쓰는 문항들은 전체 응답 기준으로 척도 통
 });
 
 test("사전에 없는 문구 → 미변환 목록 → 점수 지정 후 분석", () => {
-  const vals = ["완전 별로", "별로", "그냥 그래요", "좋아요", "완전 좋아요", "좋아요", "그냥 그래요", "완전 좋아요"];
+  const vals = ["새싹", "줄기", "잎새", "꽃봉오리", "활짝", "꽃봉오리", "잎새", "활짝"];
   const ds = { fileName: "x.csv", sheets: [{ name: "s", headers: ["성별", "만족"], rows: vals.map((v, i) => [i % 2 ? "남" : "여", v]) }] };
   const cb = buildCodebook(ds);
   const col = cb.columns[1];
   col.role = "likert"; col.scale = { min: 1, max: 5 };
   const unm = unmappedValues(col, rawColumn(ds, col));
   assert.equal(unm.reduce((s, u) => s + u.n, 0), 8);
-  col.labelMap = { "완전 별로": 1, "별로": 2, "그냥 그래요": 3, "좋아요": 4, "완전 좋아요": 5 };
+  col.labelMap = { "새싹": 1, "줄기": 2, "잎새": 3, "꽃봉오리": 4, "활짝": 5 };
   assert.equal(unmappedValues(col, rawColumn(ds, col)).length, 0);
   const an = analyzeSurvey(buildSurvey(ds, cb));
   assert.equal(an.items[0].n, 8); assert.equal(an.items[0].mean, (1 + 2 + 3 + 4 + 5 + 4 + 3 + 5) / 8);

@@ -28,6 +28,22 @@ export function npsInterval(pro, det, n) {
   return [Math.max(-100, Math.min(est, mid - half)), Math.min(100, Math.max(est, mid + half))];
 }
 
+/**
+ * 긍정·부정으로 세는 점수: 보통은 위·아래 두 단계. 3점 척도에서 두 단계를 세면 '보통'이 양쪽에 들어가므로 맨 위·맨 아래만,
+ * 100점 문항은 5점 척도의 4점·2점에 해당하는 75점 이상·25점 이하로 센다
+ */
+export function positiveBand({ min, max }) {
+  const steps = max - min;
+  if (steps <= 2) return { kind: "one", top: max, bottom: min };
+  if (steps > 10) return { kind: "wide", top: min + steps * 0.75, bottom: min + steps * 0.25 };
+  return { kind: "two", top: max - 1, bottom: min + 1 };
+}
+/** 표·산식에 덧붙이는 설명 (3점·100점 문항이 있을 때만) */
+export function bandNote(scales) {
+  const has = kind => scales.some(s => positiveBand(s).kind === kind);
+  return [has("one") && "3점 척도는 맨 위·맨 아래 보기만", has("wide") && "100점 문항은 75점 이상·25점 이하"].filter(Boolean).join(", ");
+}
+
 /** 척도 문항 1개 요약 */
 export function itemStats(survey, col, { scoreBasis = "exact" } = {}) {
   const { values, missing, invalid } = survey.column(col.key);
@@ -36,7 +52,7 @@ export function itemStats(survey, col, { scoreBasis = "exact" } = {}) {
   const d = describe(v);
   const levels = Array.from({ length: max - min + 1 }, (_, i) => min + i);
   const freq = frequency(v, levels);
-  const topMin = max - 1, bottomMax = min + 1; // Top2 / Bottom2
+  const { top: topMin, bottom: bottomMax } = positiveBand(col.scale); // Top2 / Bottom2
   const nTop2 = v.filter(x => x >= topMin).length;
   const top2 = v.length ? nTop2 / v.length * 100 : NaN;
   const bottom2 = v.length ? v.filter(x => x <= bottomMax).length / v.length * 100 : NaN;

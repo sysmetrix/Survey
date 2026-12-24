@@ -238,6 +238,11 @@ export function headerScale(header) {
   };
   const m = h.match(SCALE_TEXT_RE), low = (m?.[3] || "").trim(), high = (m?.[6] || "").trim();
   if (m && (m[2] || m[5] || ((good(low) || bad(low)) && (good(high) || bad(high))))) { const r = make(+m[1], +m[4], low, high, m[0]); if (r) return r; }
+  // "1~5 (5 매우 그렇다)" — 범위 뒤에 한쪽 끝의 뜻만 적은 문항
+  if (m && !low && !high) {
+    const end = h.slice(m.index + m[0].length).match(/^[\s(\[,:]*(\d{1,2})\s*점?\s*[=:.]?\s*((?:매우|전혀|아주|가장)\s*[가-힣\s]+)/), word = end?.[2].trim();
+    if (end && (+end[1] === +m[1] || +end[1] === +m[4])) { const first = +end[1] === +m[1], r = make(+m[1], +m[4], first ? word : "", first ? "" : word, m[0] + end[0]); if (r) return { ...r, bestFirst: first ? good(word) : bad(word) }; }
+  }
   // "1.매우만족 2.만족 3.보통 4.불만 5.매우불만"
   const list = [...h.matchAll(/(\d{1,2})\s*[.)=:점]?\s*([가-힣][가-힣\s]*)/g)], at = list.findIndex((x, i) => +x[1] === 1 && list[i + 2] && +list[i + 1][1] === 2);
   if (at >= 0) {
@@ -252,7 +257,7 @@ export function headerScale(header) {
 }
 /** 제목에 척도가 적혀 있고 응답이 그 안에 들면 응답에서 어림한 범위 대신 쓴다 */
 function withHeaderScale(h, det, values) {
-  if (!det || det.labelSetId || !(det.role === "likert" || det.constant !== undefined || det.binary)) return det;
+  if (!det || det.labelSetId || det.scaleFixed || !(det.role === "likert" || det.constant !== undefined || det.binary)) return det;
   const hs = headerScale(h);
   if (!hs) return det;
   const codes = (det.suggestMissing || []).filter(v => !(Number(v) >= (hs.min ?? 1) && Number(v) <= hs.max));
@@ -283,9 +288,17 @@ export function directionOf(col) {
   return best === negative ? null : best ? "best-first" : "negative";
 }
 
+/** "(100점 만점)"이라고 적힌 평가 문항. 시험 점수는 만족도와 섞지 않도록 숫자로 둔다 */
+const HUNDRED_RE = /(100|백)\s*점\s*(만점|척도|기준)|(?<!\d)0\s*점?\s*[~∼–-]\s*100\s*점/, EXAM_RE = /시험|성적|퀴즈|테스트|필기|실기|지식|정답|검사/;
+
 /** 숫자·라벨 척도 판별 (아니면 null) */
 function detectScale(h, nonBlank) {
   const n = nonBlank.length, distinct = new Set(nonBlank.map(v => String(v).trim()));
+  if (HUNDRED_RE.test(h) && !EXAM_RE.test(h) && !COUNT_RE.test(h)) {
+    const v = nonBlank.map(x => unitNumber(x) ?? toNum(x));
+    // 10점 이하뿐이면 다른 척도로 답했을 수 있어 숫자로 둔다
+    if (v.every(x => x !== null && x >= 0 && x <= 100) && Math.max(...v) > 10) return { role: "likert", scale: { min: 0, max: 100 }, scaleFixed: true, confidence: 0.85, reason: "제목에 적힌 척도 0~100점" };
+  }
   const ls = matchLabelSet(nonBlank);
   // 숫자형
   const numsAll = nonBlank.map(toNum);
@@ -334,7 +347,7 @@ function detectScale(h, nonBlank) {
   if (ls) {
     const labelMap = Object.fromEntries(ls.map);
     // '잘 모르겠다'·'해당 없음' 등은 점수로 매기지 않고 결측 코드 후보로 알려 줌(지정 전에는 미변환 응답 → 무응답 처리)
-    return { role: "likert", scale: { min: ls.set.min, max: ls.set.max }, labelSetId: ls.set.id, labelMap, labelAmbiguous: ls.ambiguous, ...(ls.missing.length ? { suggestMissing: ls.missing } : {}), confidence: flipped ? 0.65 : ls.ambiguous ? 0.7 : 0.85, reason: `라벨(${ls.set.name}) ${Math.round(ls.coverage * 100)}% 일치${flipped ? " · 번호와 보기 뜻이 반대라 뜻에 맞춰 점수화함" : ""}${ls.ambiguous ? " · '보통' 응답 없음(4점/5점 확인 필요)" : ""}${ls.missing.length ? ` · 결측 후보 ${ls.missing.join(", ")}` : ""}` };
+    return { role: "likert", scale: { min: ls.set.min, max: ls.set.max }, labelSetId: ls.set.id, labelMap, labelAmbiguous: ls.ambiguous, ...(ls.missing.length ? { suggestMissing: ls.missing } : {}), confidence: flipped ? 0.65 : ls.ambiguous ? 0.7 : 0.85, reason: `라벨(${ls.set.name}) ${Math.round(ls.coverage * 100)}% 일치${flipped ? " · 번호와 보기 뜻이 반대라 뜻에 맞춰 점수화함" : ""}${ls.three ? " · 양 끝 답이 없음(3점/5점 확인 필요)" : ls.ambiguous ? " · '보통' 응답 없음(4점/5점 확인 필요)" : ""}${ls.missing.length ? ` · 결측 후보 ${ls.missing.join(", ")}` : ""}` };
   }
   const lead = nonBlank.map(leadingNumber);
   if (lead.filter(v => v !== null).length / n >= 0.9 && new Set(lead).size <= 11 && !TEXT_RE.test(h)) {
