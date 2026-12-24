@@ -1,5 +1,5 @@
 // 논리모형–성과지표 연계 검증 (목표·지표 정합성, 측정 타당성)
-import { METRICS, resolveTarget } from "./kpi.js";
+import { METRICS, resolveTarget, cleanOptions } from "./kpi.js";
 import { DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
 
 const SATISFACTION = new Set(["mean", "score100", "top2", "nps"]);
@@ -28,8 +28,9 @@ export function lintEvaluation(logicModel, kpis, codebook, analysis = null, t = 
     if (k.stage === "단기성과" && SATISFACTION.has(k.metric)) out.push({ level: "info", kpiId: k.id, msg: `'${nm}': 만족도를 성과지표로 사용 중입니다. 역량·태도 변화(사전·사후) 지표를 함께 두면 성과 입증력이 높아집니다.` });
     if (m.kind === "prepost" && codebook && codebook.design === "single") out.push({ level: "error", kpiId: k.id, msg: `'${nm}': 사전·사후 지표이나 단일 시점 자료입니다.` });
     if (m.kind !== "manual" && codebook && k.metric !== "responseCount") {
-      const r = resolveTarget(k.targetRef, codebook);
+      const r = resolveTarget(k.targetRef, codebook, k.metric);
       if (r.missing.length) out.push({ level: "error", kpiId: k.id, msg: `'${nm}': 대상 문항을 찾을 수 없습니다 (${r.missing.join(", ")}).` });
+      else if (k.metric === "optionRate" && !cleanOptions(k.options).length) out.push({ level: "error", kpiId: k.id, msg: `'${nm}': 비율을 계산할 보기를 선택해야 합니다.` });
     }
     if (m.kind === "prepost" && analysis?.prepost) {
       if (analysis.prepost.unpaired) out.push({ level: "warn", kpiId: k.id, msg: `'${nm}': 사전·사후 응답자가 매칭되지 않아 동일인 변화로 해석할 수 없습니다.` });

@@ -33,7 +33,7 @@ export function carrySummary(carry, codebook, kpis = []) {
     (s.header === c.header ? exact : renamed).push(s.header === c.header ? c : { from: s, to: c });
   }
   const missing = carry.codebook.columns.filter(c => !linked.has(c.key) && used(c));
-  const lostKpis = kpis.filter(k => (METRICS[k.metric] || METRICS.manual).kind !== "manual" && k.metric !== "responseCount" && k.targetRef && resolveTarget(k.targetRef, codebook).missing.length);
+  const lostKpis = kpis.filter(k => (METRICS[k.metric] || METRICS.manual).kind !== "manual" && k.metric !== "responseCount" && k.targetRef && resolveTarget(k.targetRef, codebook, k.metric).missing.length);
   const total = carry.codebook.columns.filter(used).length;
   const kept = total - missing.length;
   return { exact, renamed, missing, added, lostKpis, total, kept, poor: kept < total / 2 };

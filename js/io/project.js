@@ -1,4 +1,5 @@
 // 프로젝트 파일(*.survey.json): 코드북·사업정보·성과지표·보고서 수정사항 (원자료는 선택)
+import { cleanOptions } from "../evaluation/kpi.js";
 export const PROJECT_APP = "survey-v5";
 export const PROJECT_SCHEMA = 2;
 
@@ -55,6 +56,7 @@ const KPI_NUM_KEYS = ["target", "actual", "prevActual", "sourceThreshold"];
 const kpiNum = v => (v === null || v === "" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) ? v : null);
 function sanitizeKpiNumbers(k) {
   for (const key of KPI_NUM_KEYS) if (key in k) k[key] = kpiNum(k[key]);
+  if ("options" in k) k.options = cleanOptions(k.options);
   return k;
 }
 

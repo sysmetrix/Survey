@@ -162,14 +162,15 @@ export function singleStats(survey, col) {
   const by = new Map();
   let answered = 0;
   survey.values(col.key).forEach((v, i) => { if (v === null) return; answered++; if (!by.has(v)) by.set(v, []); by.get(v).push(i); });
-  return { key: col.key, label: col.label, answered, ...tidyOptions([...by].map(([option, who]) => ({ option, who })), answered) };
+  return { key: col.key, label: col.label, answered, raw: [...by].map(([option, who]) => ({ option, who })), ...tidyOptions([...by].map(([option, who]) => ({ option, who })), answered) };
 }
 
 /** 복수응답 (분모: 해당 문항 응답자) */
 export function multiStats(survey, col) {
   const { options, matrix, answered } = survey.column(col.key);
-  const { options: opts, merged } = tidyOptions(options.map((option, i) => ({ option, who: matrix[i].flatMap((x, k) => (x === 1 ? [k] : [])) })), answered);
-  return { merged, key: col.key, label: col.label, answered, options: opts, totalSelections: opts.reduce((s, o) => s + o.n, 0) };
+  const raw = options.map((option, i) => ({ option, who: matrix[i].flatMap((x, k) => (x === 1 ? [k] : [])) }));
+  const { options: opts, merged } = tidyOptions(raw, answered);
+  return { merged, raw, key: col.key, label: col.label, answered, options: opts, totalSelections: opts.reduce((s, o) => s + o.n, 0) };
 }
 
 /** 응답자 특성 빈도 */
