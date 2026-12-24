@@ -60,12 +60,16 @@ export function cleanOptions(v) {
   return [...new Set(list.filter(x => typeof x === "string" || typeof x === "number").map(x => String(x).trim().slice(0, 200)).filter(Boolean))].slice(0, 30);
 }
 
+export const optionKey = s => String(s).replace(/\s/g, "");
 /** 지표에 적힌 보기를 설문의 실제 보기에 맞춘다(띄어쓰기 차이는 무시) → {found: raw[], absent: string[]} */
 export function pickOptions(options, raw = []) {
-  const by = new Map(raw.map(o => [normKey(o.option), o])), found = new Set(), absent = [];
+  const exact = new Map(raw.map(o => [o.option, o])), loose = new Map(), found = new Set(), absent = [];
+  // 글자가 똑같은 보기를 먼저 찾고, 없으면 띄어쓰기만 다른 보기가 하나일 때 쓴다("1.5시간"과 "2.5시간"을 섞지 않게 번호·점은 떼지 않는다)
+  raw.forEach(o => { const k = optionKey(o.option); loose.set(k, loose.has(k) ? null : o); });
+  const get = t => exact.get(t) || loose.get(optionKey(t));
   cleanOptions(options).forEach(text => {
-    const parts = by.has(normKey(text)) ? [text] : text.split(/[,，]/).map(s => s.trim()).filter(Boolean);
-    if (parts.every(p => by.has(normKey(p)))) parts.forEach(p => found.add(by.get(normKey(p))));
+    const parts = get(text) ? [text] : text.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    if (parts.length && parts.every(get)) parts.forEach(p => found.add(get(p)));
     else absent.push(text);
   });
   return { found: [...found], absent };
@@ -118,7 +122,7 @@ export function resolveTarget(ref, codebook, metric = "") {
   const ids = [], missing = [];
   names.forEach(nm => {
     const k = normKey(nm);
-    const cand = codebook.columns.filter(c => roles.includes(c.role));
+    const cand = codebook.columns.filter(c => roles.includes(c.role) && (!choice || codebook.design !== "prepost-sheets" || c.sheet === codebook.responseSheets?.[1]));
     let hits = cand.filter(c => normKey(c.label) === k || normKey(c.header) === k || c.pairKey === k);
     if (!hits.length) hits = cand.filter(c => normKey(c.label).includes(k) || c.pairKey?.includes(k));
     const logicalItems = new Set(hits.map(c => c.pairKey || c.key));

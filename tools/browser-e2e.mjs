@@ -498,6 +498,16 @@ try {
   await waitFor(`document.querySelector('.kpi-result-strip b')?.textContent === '50%'`);
   await waitFor(`document.querySelector('.kpi-opts input[value="직업 체험"]')?.checked`);
   results.push("보기 선택 비율 지표 OK (보기 고르기, 실적 계산)");
+
+  // 보기마다 열이 나뉜 복수응답 파일은 한 문항으로 모이고, 데이터 설정에서 알려 준다
+  await evaluate(`(async () => { const m = await import('./js/ui/store.js'), { matrixToSheet } = await import('./js/io/parse.js');
+    const rows = Array.from({ length: 40 }, (_, i) => [i % 2 ? '남' : '여', i % 2, i % 3 ? 0 : 1, i % 4 ? 0 : 1, 3 + i % 3]);
+    m.loadDataset({ fileName: '나뉜열.xlsx', source: 'file', sheets: [matrixToSheet('응답', [['성별', '좋았던 활동(모두 선택)_카약', '좋았던 활동(모두 선택)_캠프', '좋았던 활동(모두 선택)_별보기', '만족한다'], ...rows])] }); location.hash = '#/load'; })()`, true);
+  await sleep(300);
+  await evaluate(`location.hash = '#/setup'`);
+  await waitFor(`document.querySelector('.warnings')?.textContent.includes('한 문항으로 모았습니다')`);
+  if (!await evaluate(`import('./js/ui/store.js').then(m => m.compute().analysis.multi.length === 1 && m.compute().analysis.cross.length === 1)`, true)) throw new Error("나뉜 열이 한 문항으로 모이지 않음");
+  results.push("보기마다 나뉜 열 모으기 OK");
   }
 
   if (part("a11y")) {

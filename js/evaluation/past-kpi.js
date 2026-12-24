@@ -1,6 +1,6 @@
 // 성과지표의 지난 조사 실적 (DOM 비의존): 지난 응답을 읽을 때 지표로 쓸 수 있는 값을 kpiActual 로 미리 계산해 두고, 원자료는 남기지 않는다.
 // 같은 문항·척도·점수 방향·계산식일 때만 견주도록 조건을 요약한 표시(signature)로 찾는다.
-import { METRICS, kpiActual, kpiDigits, resolveTarget, choiceOf, cleanOptions, pickOptions } from "./kpi.js";
+import { METRICS, kpiActual, kpiDigits, resolveTarget, choiceOf, cleanOptions, pickOptions, optionKey } from "./kpi.js";
 import { currentNps } from "../analysis/items.js";
 import { normKey } from "../model/detect.js";
 import { hash, round } from "../core/util.js";
@@ -23,7 +23,7 @@ export function kpiSignature(kpi, A, codebook) {
   else if (kpi.metric === "optionRate") {
     const item = tgt.type === "items" && tgt.ids.length === 1 ? choiceOf(A, tgt.ids[0]) : null, picked = item && pickOptions(kpi.options, item.raw);
     keys = picked && (picked.found.length || picked.absent.length) ? tgt.ids : [];
-    if (keys.length) how = JSON.stringify([codebook.columns.find(c => c.key === keys[0])?.role, [...picked.found.map(o => o.option), ...picked.absent].map(normKey).sort()]);
+    if (keys.length) how = JSON.stringify([codebook.columns.find(c => c.key === keys[0])?.role, [...picked.found.map(o => o.option), ...picked.absent].map(optionKey).sort()]);
   }
   else if (kpi.metric === "nps") keys = currentNps(tgt.type === "items" ? A.nps.filter(x => tgt.ids.includes(x.key)) : A.nps).map(x => x.key);
   else if (m.kind === "survey") {

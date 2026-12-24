@@ -4,7 +4,7 @@ import { pastActions } from "../past-compare.js";
 import { ROLES, normKey, multiOptions } from "../../model/detect.js";
 import { DESIGN_LABELS, rawColumn, dataSheetCandidates } from "../../model/codebook.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "../../model/label-sets.js";
-import { unmappedValues } from "../../model/recode.js";
+import { unmappedValues, pickDelimiter } from "../../model/recode.js";
 import { YEAR_SCHEMES, DEFAULT_YEAR_SCHEME, REF_YEAR, yearToBucket } from "../../model/year-bucket.js";
 import { maskPII, isBlank } from "../../core/util.js";
 import { esc, option, levelBadge, toast, busy, busyDone, nextFrame } from "../util.js";
@@ -235,6 +235,8 @@ export function render() {
   const missCands = cb.columns.map(c => ({ c, codes: pendingMissing(c) })).filter(x => x.codes.length);
   const missingWarn = missCands.length ? `<li>${levelBadge("warn")} 결측 코드 후보가 있는 문항 ${missCands.length}개: ${missCands.slice(0, 4).map(x => `${esc(x.c.label)}(${x.codes.map(esc).join(", ")})`).join(", ")}${missCands.length > 4 ? " 등" : ""} — 열 설정의 <b>결측 코드</b>에 지정하세요(지정 전에는 점수로 바뀌지 않은 응답으로 보고 무응답 처리). <button class="btn sm" data-act="missing-apply-suggest">결측 코드로 지정</button></li>` : "";
   const choiceWarn = r.choiceHints.length ? `<li>${levelBadge("info")} 보기에서 고르는 문항으로 보이는 문항 ${r.choiceHints.length}개: ${r.choiceHints.slice(0, 4).map(x => `${esc(x.label)}(${ROLES[x.from]} → ${ROLES[x.role]})`).join(", ")}${r.choiceHints.length > 4 ? " 등" : ""} — 바꾸면 의견 분류나 대상별 비교 대신 보기별 비율을 싣습니다. <button class="btn sm" data-act="choice-apply">이 역할로 바꾸기</button></li>` : "";
+  const folds = cb.responseSheets.flatMap(i => state.dataset.sheets[i]?.folded || []);
+  const foldNote = folds.length ? `<li>${levelBadge("info")} 보기마다 열이 나뉜 복수응답 ${folds.length}개를 한 문항으로 모았습니다: ${folds.slice(0, 4).map(x => `${esc(x.header)}(열 ${x.n}개)`).join(", ")}${folds.length > 4 ? " 등" : ""}. 보기를 하나도 고르지 않은 응답자는 무응답으로 봅니다.</li>` : "";
   const reviewCache = new Map(); // 한 번 그릴 때 문항마다 열 전체를 여러 번 훑지 않도록
   const needsReview = c => { if (!reviewCache.has(c.key)) reviewCache.set(c.key, checkReview(c)); return reviewCache.get(c.key); };
   const checkReview = c => (c.detected?.confidence ?? 1) < .7 || c.labelAmbiguous || c.pii || pendingMissing(c).length > 0 || (["likert", "nps"].includes(c.role) && unmappedValues(c, rawColumn(state.dataset, c)).length > 0);
@@ -357,7 +359,7 @@ export function render() {
       <div><span>분석 응답자</span><b>${sv.n}명</b></div>
     </div>
     <section class="setup-design" aria-labelledby="design-title"><div class="setup-design-head"><span class="eyebrow">조사 방식</span><h2 id="design-title">응답을 어떻게 받았나요?</h2><p>선택에 따라 사전·사후 변화 분석과 응답자 연결 방법이 달라집니다. 확실하지 않으면 ‘단일 시점 조사’로 시작하세요.</p></div><div class="design-choice-list" role="radiogroup" aria-label="조사 방식">${designChoices}</div></section>
-    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn ? `<ul class="warnings">${unmappedWarn}${missingWarn}${choiceWarn}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
+    ${r.codebookWarnings.length || unmappedWarn || missingWarn || choiceWarn || foldNote ? `<ul class="warnings">${unmappedWarn}${missingWarn}${choiceWarn}${foldNote}${r.codebookWarnings.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}
   </section>
 
   ${sheetCandidates.length > 1 ? `<section class="card">
@@ -596,7 +598,8 @@ export const actions = {
       if (c.role === "demographic" && c.detected?.yearKind && c.yearScheme === undefined) c.yearScheme = DEFAULT_YEAR_SCHEME[c.detected.yearKind];
       if (["likert", "nps"].includes(c.role) && !c.scale) c.scale = c.role === "nps" ? { min: 0, max: 10 } : { min: 1, max: 5 };
       if (c.role === "likert") autoMapLabels(c);
-      if (c.role === "multi" && !c.options?.length) c.options = multiOptions(rawColumn(state.dataset, c));
+      if (f === "role") delete c.autoWas;
+      if (c.role === "multi" && !c.options?.length) { const raw = rawColumn(state.dataset, c); c.delimiter = pickDelimiter(raw); c.options = multiOptions(raw, c.delimiter); }
     } else if (f === "min" || f === "max") {
       const v = Number(el.value);
       c.scale = { ...(c.scale || { min: 1, max: 5 }), [f]: Number.isFinite(v) ? v : c.scale?.[f] };
@@ -620,7 +623,7 @@ export const actions = {
   },
   "choice-apply": () => {
     const hints = compute().choiceHints;
-    for (const x of hints) { const c = colByKey(x.key); c.role = x.role; if (x.options) { c.options = x.options; c.delimiter = ","; } }
+    for (const x of hints) { const c = colByKey(x.key); c.role = x.role; delete c.autoWas; if (x.options) { c.options = x.options; c.delimiter = x.delimiter || ","; } }
     invalidate(); toast(`문항 ${hints.length}개의 역할을 바꿨습니다. Ctrl+Z로 되돌릴 수 있습니다.`, "ok", 5000); refresh();
   },
   "col-reset": el => {

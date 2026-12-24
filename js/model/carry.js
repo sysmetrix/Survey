@@ -10,10 +10,15 @@ export function mergeColumn(saved, fresh, { carry = false } = {}) {
   const { key, sheet, index, header, detected, auto } = fresh;
   const col = { ...saved, key, sheet, index, header, detected, auto };
   delete col.carriedFrom;
+  // 저장할 때 역할이 자동 판별 그대로였는지 남겨, 지금 기준으로 바꿀 만한 문항을 안내할 수 있게 한다
+  delete col.autoWas;
+  if (saved.role !== auto?.role && (saved.auto?.role === saved.role || saved.autoWas === saved.role)) col.autoWas = saved.role;
   if (!carry) return col;
   // 지난 자료에 없던 보기 문구가 새로 나올 수 있어, 척도가 같으면 새로 찾은 문구의 점수도 함께 쓴다(지난 지정이 우선)
   const sameScale = saved.scale && fresh.scale && saved.scale.min === fresh.scale.min && saved.scale.max === fresh.scale.max;
   if (fresh.labelMap && sameScale) col.labelMap = { ...fresh.labelMap, ...(saved.labelMap || {}) };
+  // 복수응답 보기는 해마다 바뀌므로 새 자료에서 찾은 보기를 쓴다
+  if (col.role === "multi") { col.options = fresh.role === "multi" ? fresh.options : null; col.delimiter = fresh.role === "multi" ? fresh.delimiter : null; }
   col.missingSuggest = fresh.missingSuggest;
   col.carriedFrom = saved.key;
   return col;

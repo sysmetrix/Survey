@@ -234,8 +234,8 @@ export function lintCodebook(codebook) {
 
 /** 이전 버전에서 주관식·응답자 특성으로 읽어 저장한 문항 중 지금 기준으로는 보기를 고르는 문항인 것 (직접 역할을 고친 문항은 제외) */
 export function choiceSuggestions(dataset, codebook) {
-  return codebook.columns.filter(c => ["text", "demographic"].includes(c.role) && c.auto?.role === c.role && codebook.responseSheets?.includes(c.sheet) && dataset.sheets[c.sheet])
-    .map(c => ({ key: c.key, label: c.label, from: c.role, ...detectColumn(c.header, rawColumn(dataset, c)) })).filter(d => ["single", "multi"].includes(d.role)).map(({ key, label, from, role, options }) => ({ key, label, from, role, options: options || null }));
+  return codebook.columns.filter(c => ["text", "demographic"].includes(c.role) && (c.auto?.role === c.role || c.autoWas === c.role) && codebook.responseSheets?.includes(c.sheet) && dataset.sheets[c.sheet])
+    .map(c => ({ key: c.key, label: c.label, from: c.role, ...detectColumn(c.header, rawColumn(dataset, c)) })).filter(d => ["single", "multi"].includes(d.role)).map(({ key, label, from, role, options, delimiter }) => ({ key, label, from, role, options: options || null, delimiter: delimiter || null }));
 }
 
 /** 원자료 열 값 */

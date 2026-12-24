@@ -75,12 +75,22 @@ export function recodeCategory(col, rawValues) {
 
 /** 복수응답 나누기 — "10,000원 미만"처럼 천 단위 쉼표는 구분 기호로 보지 않는다 */
 export function splitMulti(s, re = /,\s*|;\s*|\n/) {
-  return String(s).replace(/(\d),(?=\d{3}(?!\d))/g, "$1\u0001").split(re).map(t => t.replace(/\u0001/g, ",").trim()).filter(Boolean);
+  // 원문자로 이어 쓴 답("①③⑤")은 하나씩, 괄호 안의 쉼표("검정고시(초, 중, 고졸)")는 나누지 않는다
+  if (/^[①-⑳][①-⑳\s,·]*$/.test(String(s).trim())) return [...String(s)].filter(c => /[①-⑳]/.test(c));
+  return String(s).replace(/\([^()]*\)/g, m => m.replace(/,/g, "\u0001")).replace(/(\d),(?=\d{3}(?!\d))/g, "$1\u0001").split(re).map(t => t.replace(/\u0001/g, ",").trim()).filter(Boolean);
+}
+
+const DELIMS = { ";": /;\s*/, "|": /\|\s*/, "\n": /\n/ };
+export const delimRe = d => DELIMS[d] || /,\s*|;\s*|\n/;
+/** 보기를 나누는 기호 — 줄바꿈·세미콜론·세로줄로 나눈 자료의 쉼표는 보기 문구의 일부다 */
+export function pickDelimiter(values) {
+  const cells = values.filter(v => !isBlank(v)).map(String), has = d => cells.filter(c => c.includes(d)).length, commas = has(",");
+  return ["\n", ";", "|"].find(d => has(d) >= Math.max(1, cells.length * 0.1) && has(d) >= commas) || ",";
 }
 
 /** 복수응답: 선택지별 0/1 (무응답 행은 null) */
 export function recodeMulti(col, rawValues) {
-  const delimRe = col.delimiter === ";" ? /;\s*/ : col.delimiter === "|" ? /\|\s*/ : col.delimiter === "\n" ? /\n/ : /,\s*|;\s*|\n/;
+  const re = delimRe(col.delimiter);
   const options = col.options?.length ? col.options : [];
   const known = new Set(options);
   const found = new Set();
@@ -89,8 +99,8 @@ export function recodeMulti(col, rawValues) {
     let s = String(v);
     // 쉼표가 들어간 선택지를 먼저 통째로 인식
     const hits = [];
-    [...known].filter(o => /,/.test(o)).forEach(o => { if (s.includes(o)) { hits.push(o); s = s.split(o).join(""); } });
-    splitMulti(s, delimRe).forEach(t => hits.push(t));
+    (DELIMS[col.delimiter] ? [] : [...known].filter(o => /,/.test(o)).sort((a, b) => b.length - a.length)).forEach(o => { if (s.includes(o)) { hits.push(o); s = s.split(o).join(""); } });
+    splitMulti(s, re).forEach(t => hits.push(t));
     hits.forEach(t => found.add(t));
     return hits;
   });

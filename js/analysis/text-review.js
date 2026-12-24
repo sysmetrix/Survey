@@ -36,6 +36,17 @@ export function cleanThemes(raw) {
 export const splitKeys = text => [...new Set(String(text ?? "").split(/[,，、\n]/).map(k => k.trim().slice(0, 20)).filter(k => k.length >= 2))].slice(0, 12);
 export const nextThemeId = themes => `u${Math.max(0, ...themes.map(t => Number(t.id.slice(1)) || 0)) + 1}`;
 
+/** 지운 주제를 응답의 수정 내용에서도 뺀다(다음에 추가한 주제가 같은 번호를 받아 응답을 물려받지 않게) */
+export function dropTheme(all, themeId) {
+  let out = all || {};
+  for (const [col, list] of Object.entries(out)) for (const [id, e] of Object.entries(list)) {
+    if (!e.themes?.includes(themeId)) continue;
+    const themes = e.themes.filter(t => t !== themeId);
+    out = editReview(out, col, id, { themes: themes.length ? themes : null });
+  }
+  return out;
+}
+
 /** 한 응답의 수정 내용을 바꾼다. 값이 null 이면 자동으로 되돌린다. 새 textReview 를 돌려준다 */
 export function editReview(all, colKey, id, patch) {
   const col = cleanReview(all?.[colKey]), e = { ...col[id], ...patch };
