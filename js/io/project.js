@@ -14,6 +14,7 @@ export function projectToJson(state, { includeData = false } = {}) {
     report: { overrides: state.overrides, overrideBase: state.overrideBase || {}, hidden: state.hidden, hiddenChapters: state.hiddenChapters },
     present: { hidden: state.deckHidden || [], overrides: state.deckOverrides || { bySlide: {}, customSlides: {} }, order: state.deckOrder || null },
     excludeStraight: state.excludeStraight,
+    ...(state.past ? { past: state.past } : {}),
     dataFingerprint: state.dataset ? { fileName: state.dataset.fileName, headersHash: state.codebook?.headersHash, rows: state.dataset.sheets.map(s => s.rows.length) } : null,
   };
   if (includeData && state.dataset) obj.dataset = state.dataset;
@@ -27,7 +28,7 @@ export function projectToJson(state, { includeData = false } = {}) {
  */
 export function prepareCarryOver(project) {
   const p = structuredClone(project);
-  delete p.dataset; delete p.dataFingerprint;
+  delete p.dataset; delete p.dataFingerprint; delete p.past;
   p.settings = { ...p.settings }; delete p.settings.reportTitle; delete p.settings.date;
   p.kpis = (p.kpis || []).map(k => ({ ...k, actual: null }));
   p.report = { overrides: {}, overrideBase: {}, hidden: [], hiddenChapters: p.report?.hiddenChapters || [] };

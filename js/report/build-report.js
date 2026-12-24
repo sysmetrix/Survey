@@ -120,7 +120,7 @@ export function overallOutlook(A, E, t) {
 }
 const PCT_LIKE = new Set(["score100", "top2", "postScore100", "improvedRate", "prepostDiff100"]);
 
-export function buildReport({ analysis: A, evaluation: E = null, lint = [], logicModel: LM = null, codebook: CB, settings: S = {}, survey = null }) {
+export function buildReport({ analysis: A, evaluation: E = null, lint = [], logicModel: LM = null, codebook: CB, settings: S = {}, survey = null, past = null }) {
   const t = { ...DEFAULT_THRESHOLDS, ...(S.thresholds || {}) };
   const blocks = [];
   const push = b => blocks.push(b);
@@ -444,6 +444,42 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         B("ipa.method", 2, `중요도는 ${A.ipa.importanceMethod}로 산출함`),
       ]);
       push({ type: "figure", caption: "중요도–만족도 매트릭스", chart: { kind: "ipaScatter", data: A.ipa.points, opts: { meanI: A.ipa.meanImportance, meanP: A.ipa.meanPerformance } }, notes: [`점선: 평균, 음영: 집중 개선 영역${hold.length ? "(음영 안이라도 전반 만족도와의 관련이 통계적으로 확인된 문항만 집중 개선으로 봄)" : ""}`] });
+    }
+  }
+
+  // ───── 지난 조사와 비교 (지난 조사를 고른 경우만) ─────
+  if (past?.rows.length || past?.nps.length) {
+    push(H(1, "지난 조사와 비교"));
+    const rows = past.rows, tested = rows.filter(r => !r.overall), change = r => `${q(r.label)}(${signed(r.diff100)}점)`;
+    const up = tested.filter(r => isSig(r) && r.diff100 > 0), down = tested.filter(r => isSig(r) && r.diff100 < 0), flat = tested.filter(r => Number.isFinite(sigP(r)) && !isSig(r)), noTest = tested.filter(r => !Number.isFinite(sigP(r)));
+    const o = rows.find(r => r.overall), c = past.common;
+    bullets([
+      B("past.base", 1, `${josa(q(past.name), "과")} 이번 조사에서 제목과 척도가 같은 문항 ${rows.length + past.nps.length}개를 비교함(응답자 지난 ${past.nPast}명, 이번 ${past.nNow}명)`),
+      o && B("past.overall", 1, `${josa(q(o.label), "은")} 100점 환산 ${f2(o.past.score100)}점에서 ${f2(o.now.score100)}점으로 **${signed(o.diff100)}점** 차이가 나며, ${sigPhrase(o.p)}`),
+      c && B("past.common", 1, `두 조사에 모두 있는 세부 문항 ${c.k}개의 평균은 ${f2(c.past)}점에서 ${f2(c.now)}점으로 ${signed(c.now - c.past)}점 차이가 남`),
+      up.length && B("past.up", 1, `지난 조사보다 유의하게 높은 문항(${up.length}개): ${up.map(change).join(", ")}`),
+      down.length && B("past.down", 1, `지난 조사보다 유의하게 낮은 문항(${down.length}개, 원인 점검 필요): ${down.map(change).join(", ")}`),
+      flat.length && B("past.flat", 1, `유의한 차이가 확인되지 않은 문항(${flat.length}개): ${flat.map(r => q(r.label)).join(", ")}`),
+      noTest.length && B("past.notest", 1, `응답이 모두 같아 검정할 수 없는 문항(${noTest.length}개): ${noTest.map(change).join(", ")}`),
+      ...past.nps.map(n => B(`past.nps.${n.key}`, 1, `${q(n.label)} 순추천지수(NPS)는 ${signed(n.past, 1)}점에서 ${signed(n.now, 1)}점으로 ${signed(n.diff, 1)}점 차이가 남(차이의 95% 신뢰구간 ${signed(n.ci[0], 1)}~${signed(n.ci[1], 1)}점)`)),
+      past.mismatch.length && B("past.mismatch", 2, `척도나 점수 방향이 달라 비교하지 않은 문항: ${past.mismatch.map(q).join(", ")}`),
+      B("past.caution", 2, "두 조사의 응답자가 서로 다를 수 있어 개인의 변화로 볼 수 없고, 참여자 구성·운영 조건이 달라진 영향이 섞여 있어 차이를 사업의 효과로 단정할 수 없음"),
+    ]);
+    if (rows.length) {
+      const cells = r => [
+        { text: `${r.label}${r.kind === "post" ? "(사후)" : ""}`, align: "LEFT", bold: r.overall }, `${r.past.n}/${r.now.n}`, `${f2(r.past.mean)}\n(${f2(r.past.sd)})`, `${f2(r.now.mean)}\n(${f2(r.now.sd)})`,
+        f2(r.past.score100), f2(r.now.score100), { text: signed(r.diff100), bold: isSig(r) }, ciText(r.ci100) || "-", `${pText(sigP(r)).replace(/^p=?/, "")}${sigStar(sigP(r))}`,
+      ];
+      push({
+        type: "table", caption: "지난 조사와 문항별 비교", unit: "(단위: 명, 점)", compact: true,
+        columns: [{ weight: 2.2, align: "LEFT" }, { weight: 0.95 }, { weight: 0.8 }, { weight: 0.8 }, { weight: 0.85 }, { weight: 0.85 }, { weight: 0.8 }, { weight: 1.3 }, { weight: 0.85 }],
+        rows: [["문항", "n\n지난/이번", "지난\nM(SD)", "이번\nM(SD)", "지난\n100점", "이번\n100점", "차이", "차이\n95% CI", "보정 p"].map(cellH), ...[...rows].sort((a, b) => b.overall - a.overall).map(cells)],
+        notes: ["주: 차이와 95% CI는 100점 환산 점수 기준이며, 서로 다른 응답자로 보고 Welch t검정을 적용함",
+          "보정 p는 세부 문항끼리 Holm 방법으로 보정한 유의확률(전반 만족도는 단일 검정이라 보정하지 않음). * p<.05, ** p<.01, *** p<.001"],
+      });
+      const shown = [...rows].sort((a, b) => b.overall - a.overall).slice(0, 12);
+      push({ type: "figure", caption: "지난 조사와 이번 조사 점수(100점 환산)", chart: { kind: "groupedHbar", categories: shown.map(r => r.label), series: [{ name: "지난 조사", values: shown.map(r => r.past.score100) }, { name: "이번 조사", values: shown.map(r => r.now.score100) }], opts: { max: 100, valueFmt: f2 } },
+        ...(rows.length > shown.length ? { notes: [`${rows.length}개 문항 중 앞 ${shown.length}개만 표시. 전체는 위 표 참고`] } : {}) });
     }
   }
 

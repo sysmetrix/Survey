@@ -329,6 +329,10 @@ body.view-load #main { position: relative; max-width: none; padding: 0; display:
 .ld-carry-list { display: grid; gap: 8px; margin: 14px 0; }
 .ld-carry-list .proj { min-width: 0; overflow-wrap: anywhere; }
 @supports not selector(:popover-open) { .ld-carry, .ld-carry-btn { display: none; } }
+.past-card { display: grid; gap: 12px; margin-bottom: 16px; }
+.past-card h2 { margin: 0 0 4px; }
+.past-card .field { margin: 0; }
+.past-card select, .past-card input.in { max-width: 100%; }
 .carry-counts { margin: 12px 0; }
 .carry-missing { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
 .carry-missing li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }

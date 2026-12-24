@@ -12,6 +12,8 @@ export function normId(v) {
 }
 /** 구분 기호까지 뺀 키: '010-1234-5678' ↔ '01012345678', 'A-01' ↔ 'A01' */
 const looseId = k => k.replace(/-/g, "");
+/** 엑셀이 숫자로 바꾸며 앞자리 0을 지운 번호인가('007' ↔ '7') — 서로 다른 번호일 수도 있어 후보로만 보인다 */
+const zeroLost = (a, b) => a !== b && /^\d+$/.test(a) && /^\d+$/.test(b) && a.replace(/^0+/, "") === b.replace(/^0+/, "");
 /** 구분 기호를 빼면 다른 번호와 헷갈릴 수 있는 짧은 번호('1-11' ↔ '111') */
 const ambiguousLoose = k => /\d-\d/.test(k) && looseId(k).length < 8;
 export const phoneLast4 = v => { const d = String(v ?? "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : ""; };
@@ -81,6 +83,7 @@ export function matchPrePost(dataset, codebook) {
   if (preLeft.length * postLeft.length <= 250000) {
     for (const [kq, qi] of postLeft) {
       for (const [kp, pi] of preLeft) {
+        if (zeroLost(kq, kp)) { candidates.push({ pre: pi, post: qi, reason: `앞자리 0만 다른 번호 (${kp} ↔ ${kq}) — 엑셀에서 0이 지워졌는지 확인` }); continue; }
         if (looseId(kq) !== looseId(kp) && kq.length >= 3 && Math.abs(kq.length - kp.length) <= 1 && editDistance(kq, kp) === 1) {
           candidates.push({ pre: pi, post: qi, reason: `키 한 글자 차이 (${kp} ↔ ${kq})` });
         }

@@ -1,5 +1,6 @@
 // ② 데이터 설정 화면: 설계·열 역할·척도·역문항·영역·사전사후 짝·매칭·불성실응답
 import { state, compute, invalidate, chooseDataSheet, carryStatus, linkCarriedColumn, restartWithoutCarry } from "../store.js";
+import { pastActions } from "../past-compare.js";
 import { ROLES, normKey } from "../../model/detect.js";
 import { DESIGN_LABELS, rawColumn, dataSheetCandidates } from "../../model/codebook.js";
 import { LABEL_SETS, matchLabelSet, mapWithSet } from "../../model/label-sets.js";
@@ -412,6 +413,7 @@ export function carryCard() {
       <ul class="carry-missing">${s.missing.map(c => `<li><span>${esc(c.header)}</span>${free.length ? `<select class="in" data-change="carry-link" data-key="${esc(c.key)}" aria-label="지난 문항 '${esc(c.label)}'에 이을 새 열">${option("", "새 파일의 열 선택", true)}${free.map(n => option(n.key, n.header, false)).join("")}</select>` : ""}</li>`).join("")}</ul>` : ""}
     ${s.lostKpis.length ? `<p class="hint warn-hint">측정할 문항을 찾지 못한 성과지표: ${s.lostKpis.map(k => `‘${esc(k.name || k.id)}’`).join(", ")}. 위에서 문항을 잇거나 성과지표 화면에서 대상을 다시 고르세요.</p>` : ""}
     ${s.renamed.length || s.added.length ? `<details><summary>맞춘 문항과 새 문항 보기</summary>${s.renamed.length ? `<h3>이름이 달라 맞춘 문항</h3><ul class="small">${names(s.renamed, x => `${esc(x.from.header)} → ${esc(x.to.header)}`)}</ul>` : ""}${s.added.length ? `<h3>새로 생긴 열</h3><ul class="small">${names(s.added, c => `${esc(c.header)} <span class="muted">(${esc(ROLES[c.role] || c.role)}로 자동 판별)</span>`)}</ul>` : ""}</details>` : ""}
+    ${state.carry.projectId ? `<p class="row gap wrap">${state.past ? `<span class="small">지난 결과와 문항별로 비교해 두었습니다.</span><button class="btn sm" data-act="goto" data-to="dash" data-sub="지난 조사와 비교">비교 결과 보기</button>` : `<button class="btn sm" data-act="past-carry">지난 결과와 점수 비교하기</button><span class="small muted">문항을 모두 이은 뒤 누르세요. 보고서와 발표 자료에 비교표가 들어갑니다.</span>`}</p>` : ""}
     <p class="small muted">사업기간·목표값·전년 실적은 지난 값일 수 있으니 확인하세요. 고친 문장, 발표 편집, 직접 입력한 실적은 비웠습니다.</p>
   </section>`;
 }
@@ -428,6 +430,7 @@ const colByKey = key => state.codebook.columns.find(x => x.key === key);
 
 export const actions = {
   ...scoreBasisActions,
+  "past-carry": pastActions["past-carry"],
   "carry-link": el => { if (el.value && linkCarriedColumn(el.dataset.key, el.value)) toast("지난 문항 설정을 이었습니다", "ok"); refresh(); },
   "carry-done": () => { state.carry = null; refresh(); },
   "carry-restart": () => {

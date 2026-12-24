@@ -2,6 +2,7 @@
 import { buildCodebook, applySavedCodebook, lintCodebook, dataSheetCandidates } from "../model/codebook.js";
 import { buildSurvey } from "../model/survey.js";
 import { analyzeSurvey } from "../analysis/run.js";
+import { cleanPast, comparePast } from "../analysis/past-compare.js";
 import { readBusinessFromDataset } from "../evaluation/business-sheet.js";
 import { emptyLogicModel, normalizeLogicModel } from "../evaluation/logic-model.js";
 import { evaluateKpis } from "../evaluation/kpi.js";
@@ -54,6 +55,7 @@ export const state = {
   deckOverrides: { bySlide: {}, customSlides: {} },
   deckOrder: null,
   excludeStraight: false,
+  past: null,         // 비교할 지난 조사의 문항별 집계값(analysis/past-compare.js) — 원자료는 담지 않는다
   businessFound: null,
   pendingCarry: null, // 새 파일을 기다리는 '지난 설정'({name, project}) — 파일이 열리기 전에는 지금 작업을 건드리지 않는다
   carry: null,        // 이번 자료가 이어받은 지난 코드북({name, codebook, kpiRefs}) — 데이터 설정 화면의 확인 카드용
@@ -88,6 +90,7 @@ export function loadDataset(dataset, project = null, { carry = false } = {}) {
     state.overrides = {}; state.hidden = []; state.hiddenChapters = []; state.deckHidden = []; state.overrideBase = {};
     state.deckOverrides = { bySlide: {}, customSlides: {} }; state.deckOrder = null;
     state.settings.reportTitle = ""; state.settings.date = koDate();
+    state.past = null;
     state.excludeStraight = false;   // 앞 설문에서 켠 '불성실 응답 제외'가 새 설문에 조용히 이어지지 않게
   }
   invalidate();
@@ -95,7 +98,7 @@ export function loadDataset(dataset, project = null, { carry = false } = {}) {
 }
 
 /** '같은 설문, 새 자료': 지난 설정을 이어받아 새 파일을 연다. 새 파일의 사업정보·성과지표 시트가 있으면 그쪽을 쓴다 */
-export function loadCarried(dataset, { name = "", project }) {
+export function loadCarried(dataset, { name = "", project, projectId = null }) {
   const p = prepareCarryOver(project);
   if (!p.codebook) throw new Error("이어받을 문항 설정이 없습니다");
   const kpiRefs = Object.fromEntries((p.kpis || []).map(k => [k.id, k.targetRef]));
@@ -103,11 +106,12 @@ export function loadCarried(dataset, { name = "", project }) {
   state.pendingProject = null;
   loadDataset(dataset, p, { carry: true });
   state.codebook.batch = Date.now().toString(36);
+  state.codebook.carriedHash = p.codebook.headersHash;   // 직접 이은 문항을 지난 결과 비교에서도 알아보도록
   state.settings.reportTitle = ""; state.settings.date = koDate();
   const biz = readBusinessFromDataset(dataset, state.codebook);
   if (biz.found?.business && biz.logicModel) state.logicModel = biz.logicModel;
   if (biz.kpis?.length) state.kpis = biz.kpis;
-  state.carry = { name, codebook: p.codebook, kpiRefs };
+  state.carry = { name, codebook: p.codebook, kpiRefs, projectId };
   invalidate();
   return carryStatus();
 }
@@ -172,6 +176,7 @@ export function applyEditable(e) {
   state.deckOverrides = normalizeDeckOverrides(e.deckOverrides);
   state.deckOrder = Array.isArray(e.deckOrder) ? e.deckOrder : null;
   state.excludeStraight = !!e.excludeStraight;
+  state.past = cleanPast(e.past);
   applySettingsFrom(e.settings);
   invalidate();
 }
@@ -193,6 +198,7 @@ function applyProjectState(p) {
   state.deckOverrides = normalizeDeckOverrides(p.present?.overrides);
   state.deckOrder = Array.isArray(p.present?.order) ? p.present.order : null;
   state.excludeStraight = !!p.excludeStraight;
+  state.past = cleanPast(p.past);
   applySettingsFrom(p.settings);
   invalidate();
 }
@@ -231,8 +237,9 @@ export function compute() {
   const kpis = state.kpis.filter(k => k.name);
   const evaluation = kpis.length ? evaluateKpis(kpis, analysis, cb, state.settings.thresholds) : null;
   const lint = kpis.length || state.logicModel.goals.length ? lintEvaluation(state.logicModel, kpis, cb, analysis, state.settings.thresholds) : [];
-  const blocksRaw = buildReport({ analysis, evaluation, lint, logicModel: state.logicModel, codebook: cb, settings: { ...state.settings, excludedCount }, survey });
-  state.results = { survey, analysis, evaluation, lint, blocksRaw, straight, excludedCount, codebookWarnings: lintCodebook(cb), ms: Math.round(performance.now() - t0) };
+  const past = comparePast(analysis, state.past, cb, { scoreBasis: state.settings.scoreBasis });
+  const blocksRaw = buildReport({ analysis, past, evaluation, lint, logicModel: state.logicModel, codebook: cb, settings: { ...state.settings, excludedCount }, survey });
+  state.results = { survey, analysis, past, evaluation, lint, blocksRaw, straight, excludedCount, codebookWarnings: lintCodebook(cb), ms: Math.round(performance.now() - t0) };
   // 재계산(설정 변경·화면 이동)마다 보내지 않고, 불러온 자료(파일명·헤더 해시·행 수)마다 한 번만
   const dataKey = analysisDataKey();
   if (dataKey !== lastAnalysisKey) { lastAnalysisKey = dataKey; trackEvent("dash", "analysis_complete"); }
@@ -248,7 +255,7 @@ export function deckSlides() {
   if (!r) return [];
   const settingsKey = JSON.stringify([state.settings.orgName, state.settings.author, state.settings.reportTitle, state.settings.date, state.settings.scoreBasis]);
   if (deckCache.results !== r || deckCache.settingsKey !== settingsKey) {
-    deckCache = { results: r, settingsKey, slides: buildDeck({ analysis: r.analysis, evaluation: r.evaluation, logicModel: state.logicModel, codebook: state.codebook, settings: state.settings }) };
+    deckCache = { results: r, settingsKey, slides: buildDeck({ analysis: r.analysis, past: r.past, evaluation: r.evaluation, logicModel: state.logicModel, codebook: state.codebook, settings: state.settings }) };
   }
   return deckCache.slides;
 }

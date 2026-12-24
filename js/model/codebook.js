@@ -80,7 +80,7 @@ export function dataSheetCandidates(dataset) {
  * @param {{dataSheetIndex?: number}} [opts] 응답 후보 시트가 여럿일 때 사용자가 고른 시트 인덱스
  */
 export function buildCodebook(dataset, { dataSheetIndex = null } = {}) {
-  const roles = dataset.sheets.map(s => ({ name: s.name, role: sheetRole(s.name) }));
+  const roles = dataset.sheets.map(s => ({ name: s.name, role: sheetRole(s.name), ...(s.hidden ? { hidden: true } : {}) }));
   const preIdx = roles.findIndex(r => r.role === "pre");
   const postIdx = roles.findIndex(r => r.role === "post");
   let responseSheets;
@@ -218,6 +218,10 @@ export function lintCodebook(codebook) {
     warn.push({ level: "warn", msg: "사전·사후 시트를 연결할 ID 열이 없습니다. ID 또는 이름+연락처 뒷자리 열을 지정하세요." });
   }
   if (codebook.design !== "single" && !pairsOf(codebook).length) warn.push({ level: "warn", msg: "사전·사후로 짝지어진 문항이 없습니다." });
+  const hidden = (codebook.responseSheets || []).map(i => codebook.sheets?.[i]).filter(s => s?.hidden);
+  if (hidden.length) warn.push({ level: "warn", code: "hidden-sheet", msg: `엑셀에서 숨겨 둔 시트(${hidden.map(s => `'${s.name}'`).join(", ")})를 응답으로 읽었습니다. 지난 자료나 연습용 시트가 아닌지 확인하세요.` });
+  const recoded = cols.filter(c => c.role === "likert" && !c.reverse && /역\s*코딩|reverse[\s_-]*coded|recoded/i.test(c.header));
+  if (recoded.length) warn.push({ level: "info", code: "recoded-header", msg: `제목에 '역코딩'이 적힌 문항 ${recoded.length}개(${recoded.slice(0, 3).map(c => c.label).join(", ")}${recoded.length > 3 ? " 등" : ""}): 파일의 점수가 이미 뒤집힌 값으로 보고 그대로 썼습니다. 아직 뒤집지 않은 값이면 그 문항의 '점수 방향 반대로'를 켜세요.` });
   const amb = cols.filter(c => c.role === "likert" && c.labelAmbiguous);
   if (amb.length) warn.push({ level: "warn", msg: `'보통' 응답이 없어 4점/5점 척도가 불분명한 문항 ${amb.length}개(${amb.slice(0, 3).map(c => c.label).join(", ")}${amb.length > 3 ? " 등" : ""}): 설문지의 보기 수를 확인하고 필요하면 척도 범위와 '보기 점수'를 고치세요.` });
   // 직원이 범위를 고친 문항(자동 추정값과 다름)은 확인된 것으로 보고 빼 준다

@@ -1,7 +1,7 @@
 // 발표 슬라이드 구성 (순수 모듈): 분석 결과 → 슬라이드 배열
 // 원칙(데이터 스토리텔링): 슬라이드당 하나의 메시지, 결론을 말하는 제목(행동형 제목), 핵심 수치 1개 강조,
 //   차트는 메시지에 맞는 형태 1개, 근거(n·검정)는 각주·발표자 노트로
-import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS } from "../narrative/vocab.js";
+import { levelWord, f1, f2, signed, pText, statParen, topNames, isSig, sigP, DEFAULT_THRESHOLDS, sigPhrase } from "../narrative/vocab.js";
 import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText } from "../report/build-report.js";
@@ -21,7 +21,7 @@ const short = (s, n = 18) => (String(s).length > n ? String(s).slice(0, n - 1) +
  *   subtitle?:string, chart?:object, stats?:object[], hero?:object, aside?:object, quotes?:object, columns?:object[],
  *   chips?:string[], notes:string[], source?:string}[]}
  */
-export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = null, codebook: CB, settings: S = {} }) {
+export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = null, codebook: CB, settings: S = {}, past = null }) {
   const t = { ...DEFAULT_THRESHOLDS, ...(S.thresholds || {}) };
   const slides = [];
   const add = s => slides.push({ notes: [], ...s });
@@ -162,6 +162,22 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
     });
   }
 
+  // 7-1. 지난 조사와 비교 (지난 조사를 고른 경우만)
+  if (past?.rows.length) {
+    const o = past.rows.find(r => r.overall), rest = past.rows.filter(r => !r.overall), up = rest.filter(r => isSig(r) && r.diff100 > 0).length, down = rest.filter(r => isSig(r) && r.diff100 < 0).length;
+    const shown = [...(o ? [o] : []), ...[...rest].sort((a, b) => Math.abs(b.diff100) - Math.abs(a.diff100))].slice(0, 7), what = r => (r.overall ? "전반 만족도가" : `${josa(q(short(r.label, 16)), "이")}`);
+    const lead = o && isSig(o) ? o : rest.length === 1 && isSig(rest[0]) ? rest[0] : null;
+    add({ id: "past",
+      type: "chart", section: "지난 조사와 비교",
+      title: lead ? `지난 조사보다 ${what(lead)} ${f2(Math.abs(lead.diff100))}점 ${lead.diff100 > 0 ? "높습니다" : "낮습니다"}`
+        : up || down ? `지난 조사보다 유의하게 ${[up && `높은 문항이 ${up}개`, down && `낮은 문항이 ${down}개`].filter(Boolean).join(", ")}입니다` : "지난 조사와 통계적으로 유의한 차이는 확인되지 않았습니다",
+      subtitle: `제목과 척도가 같은 문항 ${past.rows.length}개${past.rows.length > shown.length ? ` 중 차이가 큰 ${shown.length}개` : ""} · 100점 환산`,
+      chart: { kind: "groupedHbar", categories: shown.map(r => r.label), series: [{ name: "지난 조사", values: shown.map(r => r.past.score100) }, { name: "이번 조사", values: shown.map(r => r.now.score100) }], opts: { max: 100, width: 900, labelWidth: 280, valueFmt: f2 } },
+      notes: [...past.rows.map(r => `${r.label}: ${f2(r.past.score100)} → ${f2(r.now.score100)}(${signed(r.diff100)}점, ${sigPhrase(sigP(r))})`), ...past.nps.map(n => `${n.label} NPS: ${signed(n.past, 1)} → ${signed(n.now, 1)}`), "응답자가 서로 다를 수 있어 차이를 사업 효과로 단정할 수 없음"],
+      source: `${past.name} ${past.nPast}명 · 이번 조사 ${past.nNow}명 · 세부 문항은 Holm 보정 p<.05 기준`,
+    });
+  }
+
   // 8. 중요도–만족도
   if (A.ipa) {
     const focus = A.ipa.points.filter(p => p.quadrant === "집중 개선"), hold = A.ipa.points.some(p => p.quadrant === "판단 보류");
@@ -241,7 +257,7 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
         { title: "개선할 점", tone: "critical", items: improve.slice(0, 4) },
         { title: "다음 단계", tone: "neutral", items: (next.length ? [...new Set(next)] : [outlook.good ? "현행 운영 유지 및 우수 요소 확산" : "개별 의견을 살펴 보완할 점 검토"]).slice(0, 4) },
       ],
-      notes: ["보고서 Ⅷ장(종합 평가 및 개선 방안)과 같은 근거"],
+      notes: ["보고서 ‘종합 평가 및 개선 방안’ 장과 같은 근거"],
     });
   }
 
