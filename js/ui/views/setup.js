@@ -380,7 +380,7 @@ export function render() {
     </div>
     <p class="small muted">매칭 기준: ${esc(m.keyDesc)} (공백·대소문자·전각 차이는 자동으로 맞추고, 1-11과 11-1처럼 기호 위치가 다르면 다른 사람으로 봅니다)</p>
     ${attritionHtml(r.analysis?.prepost?.attrition)}
-    ${m.candidates.length ? `<h3>확인이 필요한 유사 ID (${m.candidates.length}건)</h3><table class="tbl"><tr><th>사전 행</th><th>사후 행</th><th>이유</th><th></th></tr>${m.candidates.slice(0, 30).map(cd => `<tr><td>${cd.pre + 1}</td><td>${cd.post + 1}</td><td>${esc(cd.reason)}</td><td><button class="btn sm" data-act="confirm-match" data-pre="${cd.pre}" data-post="${cd.post}">같은 사람</button></td></tr>`).join("")}</table>` : ""}` : ""}
+    ${m.candidates.length ? `<h3>확인이 필요한 유사 ID (${m.candidates.length}건)</h3><table class="tbl"><tr><th>사전 행</th><th>사후 행</th><th>이유</th><th><span class="sr-only">연결</span></th></tr>${m.candidates.slice(0, 30).map(cd => `<tr><td>${cd.pre + 1}</td><td>${cd.post + 1}</td><td>${esc(cd.reason)}</td><td><button class="btn sm" data-act="confirm-match" data-pre="${cd.pre}" data-post="${cd.post}">같은 사람</button></td></tr>`).join("")}</table>` : ""}` : ""}
   </section>` : ""}
 
   <section class="card">

@@ -49,7 +49,7 @@ function tableHtml(b) {
   const wsum = b.columns.reduce((s, c) => s + (c.weight || 1), 0);
   const cols = b.columns.map(c => `<col style="width:${((c.weight || 1) / wsum * 100).toFixed(2)}%">`).join("");
   return `<div class="r-cap">${esc(b.display)}</div>${b.unit ? `<div class="r-unit">${esc(b.unit)}</div>` : ""}` +
-    `<div class="r-tblwrap"><table class="r-tbl${b.compact ? " compact" : ""}"><colgroup>${cols}</colgroup>${body}</table></div>` +
+    `<div class="r-tblwrap"><table class="r-tbl${b.compact ? " compact" : ""}" aria-label="${esc(b.display)}"><colgroup>${cols}</colgroup>${body}</table></div>` +
     (b.notes || []).map(n => `<div class="r-note">${inlineHtml(n)}</div>`).join("");
 }
 
@@ -68,7 +68,14 @@ export function titleBlockHtml(text) {
  */
 export function blocksToHtml(blocks, { editable = false, figureHtml = null, theme = "light", headingBase = 1 } = {}) {
   let chIdx = 0; // 장(레벨1 제목) 순번 — 보고서 화면 도구모음의 "장 이동"이 같은 순번의 id로 이동
-  const hTag = level => `h${Math.min(6, headingBase + level)}`; // level 0=제목, 1=장, 2=절
+  // 제목 단계(level 0=제목, 1=장, 2=절)를 건너뛰지 않게, 바로 위 제목 다음 단계의 h 를 쓴다(장 없이 절만 있는 요약, 제목 없이 장부터 시작하는 분석 결과 탭)
+  const depth = [];
+  const hTag = level => {
+    depth.length = Math.min(depth.length, level);
+    const above = depth.filter(Boolean).at(-1);
+    depth[level] = above ? above + 1 : headingBase;
+    return `h${Math.min(6, depth[level])}`;
+  };
   return blocks.map(b => {
     switch (b.type) {
       case "title": { const t = hTag(0); return `<${t} class="r-title">${esc(b.text)}</${t}>${b.subtitle ? `<p class="r-sub">${esc(b.subtitle)}</p>` : ""}`; }

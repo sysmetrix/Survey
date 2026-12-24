@@ -125,8 +125,8 @@ export function render() {
     </section>
 
     <section class="ld-side" aria-label="설문 데이터 불러오기">
-      <label class="drop ld-drop" data-drop="data" role="button" tabindex="0" aria-label="설문 파일 선택">
-        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.tsv" data-change="pick-file" hidden>
+      <label class="drop ld-drop" data-drop="data">
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.tsv" data-change="pick-file" class="sr-only" aria-label="설문 데이터 파일 선택">
         <span class="corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         <span class="ld-drop-cap">설문 데이터 불러오기</span>
         <span class="ld-drop-in">
@@ -193,12 +193,8 @@ export function unmount() {
   document.body.classList.remove("view-load");
 }
 
-/** 파일 선택 영역: Enter·Space 로도 열기 · 샘플 트레이: Esc 로 닫기 */
+/** 샘플 트레이: Esc 로 닫기 (파일 선택 칸은 실제 파일 입력칸이 포커스를 받으므로 Enter·Space 를 브라우저가 처리) */
 export function onKey(e) {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".drop")) {
-    e.preventDefault();
-    e.target.querySelector("input[type=file]")?.click();
-  }
   if (e.key === "Escape" && samplesOpen) {
     const inside = e.target.closest?.(".ld-tray");
     setSamples(false);

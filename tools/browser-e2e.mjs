@@ -2,9 +2,9 @@
 //   → 어두운 화면·툴팁 → 발표 모드(키보드·개요·노트·PDF) → 모바일 폭 → PWA(서비스워커·오프라인)
 // 사전 조건: python -m http.server 8000 (저장소 루트)
 // 사용: node tools/browser-e2e.mjs [샘플파일명]
-//   E2E_PART=core|present|pwa|guided 로 한 구간만 실행(구간끼리 독립). 여러 구간을 동시에 돌릴 때는 E2E_CDP_PORT 를 서로 다르게 준다.
+//   E2E_PART=core|present|pwa|guided|a11y 로 한 구간만 실행(구간끼리 독립). 여러 구간을 동시에 돌릴 때는 E2E_CDP_PORT 를 서로 다르게 준다.
 import { spawn, execFile } from "node:child_process";
-import { mkdir, writeFile, mkdtemp } from "node:fs/promises";
+import { mkdir, readFile, writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserPath } from "./lib/rasterize.mjs";
@@ -88,7 +88,7 @@ const press = async code => {
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 };
 const results = [];
-const PARTS = ["core", "present", "pwa", "guided"], ONLY = process.env.E2E_PART || "";
+const PARTS = ["core", "present", "pwa", "guided", "a11y"], ONLY = process.env.E2E_PART || "";
 if (ONLY && !PARTS.includes(ONLY)) { ws.close(); await killBrowserTree(); throw new Error(`E2E_PART 는 ${PARTS.join("·")} 중 하나`); }
 const part = name => !ONLY || ONLY === name;
 
@@ -437,6 +437,27 @@ try {
   await shot('11-login-closed');
   results.push('간편 KPI: 목적 필터·목표 미설정·명시적 문항 선택·개선 과제·모바일 캡처 OK / 로그아웃 뒤 관리자 경로 차단(로그인 종료 안내) OK '+JSON.stringify(guided));
 
+  }
+
+  if (part("a11y")) {
+  // 접근성 자동 검사(axe): 주요 화면을 넓은 화면·휴대폰 폭, 밝은·어두운 화면에서 모두 확인. 위반이 하나라도 있으면 실패
+  const axe = await readFile("node_modules/axe-core/axe.min.js", "utf8");
+  const screens = [["load", ".sample"], ["setup", ".setup-workspace"], ["business", ".quick-kpis"], ["dash", ".cards"], ["dash/사전·사후 성과 변화", ".paper"], ["dash/__quality", ".tbl"], ["dash/__text", "main"], ["report", "#reportPaper"], ["history", ".timeline"], ["settings", "main"], ["references", "main"], ["updates", "main"], ["present/2", ".p-stage .slide"]];
+  const found = new Map();
+  await evaluate(`${axe};0`);
+  for (const [theme, width, mobile] of [["light", 1400, false], ["dark", 1400, false], ["light", 390, true], ["dark", 390, true]]) {
+    await cdp("Emulation.setDeviceMetricsOverride", { width, height: mobile ? 844 : 1000, deviceScaleFactor: 1, mobile });
+    await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: "reduce" }] });
+    for (const [route, sel] of screens) {
+      await evaluate(`location.hash = ${JSON.stringify(`#/${route}`)}`);
+      await waitFor(`!!document.querySelector(${JSON.stringify(sel)})`);
+      await sleep(350);
+      const list = await evaluate(`axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"], resultTypes: ["violations"] }).then(r => r.violations.flatMap(v => v.nodes.map(n => ({ id: v.id, help: v.help, at: n.target.join(" "), html: n.html.slice(0, 140) }))))`, true);
+      list.forEach(v => { const k = `${v.id} ${v.at}`; if (!found.has(k)) found.set(k, `${v.id} — ${v.help}\n    ${theme} ${width}px #/${route} ${v.at}\n    ${v.html}`); });
+    }
+  }
+  if (found.size) throw new Error(`접근성 위반 ${found.size}건\n  ${[...found.values()].slice(0, 25).join("\n  ")}`);
+  results.push(`접근성 자동 검사: 화면 ${screens.length}개 × 폭·밝기 4가지 위반 0건`);
   }
 
   console.log(results.map(r => `OK ${r}`).join("\n"));

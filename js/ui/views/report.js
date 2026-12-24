@@ -6,6 +6,7 @@ import { renderHwpx } from "../../report/render-hwpx.js";
 import { loadJSZip } from "../jszip-loader.js";
 import { FONT_PRESETS, FONT_SIZES, LINE_SPACINGS, DEFAULT_FONT_PRESET, DEFAULT_BASE_SIZE, DEFAULT_LINE_SPACING, resolveFonts, cleanFontName } from "../../report/hwpx/fonts.js";
 import { svgToPng } from "../../charts/rasterize.js";
+import { chartAlt } from "../../charts/alt-text.js";
 import { projectToJson } from "../../io/project.js";
 import { esc, toast, busy, download, safeFileName, nextFrame, option } from "../util.js";
 import { withWeekday } from "../../core/util.js";
@@ -237,7 +238,7 @@ async function figureImages(blocks) {
     const { png } = await svgToPng(svg, width, height, 2);
     let bin = "";
     for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode.apply(null, png.subarray(i, i + 0x8000));
-    map.set(b, `<img src="data:image/png;base64,${btoa(bin)}" width="${Math.min(640, width)}" alt="${esc(b.display)}">`);
+    map.set(b, `<img src="data:image/png;base64,${btoa(bin)}" width="${Math.min(640, width)}" alt="${esc(`${b.display}. ${chartAlt(b.chart)}`)}">`);
   }
   return map;
 }
