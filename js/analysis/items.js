@@ -136,14 +136,40 @@ export function npsTimeTag(item, list) {
 /** 요약에 쓰는 이름: "순추천지수(NPS)" / "순추천지수(NPS, 사후)" */
 export const npsHeadline = (item, list) => { const tag = npsTimeTag(item, list).slice(1, -1); return `순추천지수(NPS${tag ? `, ${tag}` : ""})`; };
 
+export const OTHER_LABEL = "기타";
+/**
+ * 보기별로 고른 사람 → 많은 순 표시 목록. '기타: …'로 직접 쓴 답과 한두 명만 쓴 답은 개인이 드러날 수 있어 '기타'로 묶는다.
+ * @param {{option:string, who:number[]}[]} list who: 고른 응답자 번호
+ */
+export function tidyOptions(list, answered) {
+  const isOther = o => /^기타(\s*$|\s*[:：(,])/.test(o.option);
+  let rare = list.filter(o => isOther(o) || (answered >= 20 && o.who.length <= 2));
+  if (rare.length === list.length || (rare.length === 1 && !isOther(rare[0]))) rare = [];
+  const row = (option, who, other) => ({ option, n: who.length, pct: answered ? who.length / answered * 100 : 0, ...(other ? { other: true } : {}) });
+  const out = list.filter(o => !rare.includes(o)).map(o => row(o.option, o.who)).sort((a, b) => b.n - a.n);
+  if (rare.length) out.push(row(OTHER_LABEL, [...new Set(rare.flatMap(o => o.who))], true));
+  return { options: out, merged: rare.length > 1 ? rare.length : 0 };
+}
+
+/** 선택형과 복수응답을 설문지에 나온 순서로 (보고서·발표 공용). one: 하나만 고른 문항 */
+export function choiceItems(A, codebook) {
+  const at = new Map((codebook?.columns || []).map((c, i) => [c.key, i]));
+  return [...(A.single || []).map(m => ({ ...m, one: true })), ...(A.multi || [])].filter(m => m.options.length).sort((a, b) => (at.get(a.key) ?? 0) - (at.get(b.key) ?? 0));
+}
+
+/** 선택형: 보기에서 하나를 고른 의견 문항 (분모: 해당 문항 응답자) */
+export function singleStats(survey, col) {
+  const by = new Map();
+  let answered = 0;
+  survey.values(col.key).forEach((v, i) => { if (v === null) return; answered++; if (!by.has(v)) by.set(v, []); by.get(v).push(i); });
+  return { key: col.key, label: col.label, answered, ...tidyOptions([...by].map(([option, who]) => ({ option, who })), answered) };
+}
+
 /** 복수응답 (분모: 해당 문항 응답자) */
 export function multiStats(survey, col) {
   const { options, matrix, answered } = survey.column(col.key);
-  const opts = options.map((o, i) => {
-    const cnt = matrix[i].filter(x => x === 1).length;
-    return { option: o, n: cnt, pct: answered ? cnt / answered * 100 : 0 };
-  }).sort((a, b) => b.n - a.n);
-  return { key: col.key, label: col.label, answered, options: opts, totalSelections: opts.reduce((s, o) => s + o.n, 0) };
+  const { options: opts, merged } = tidyOptions(options.map((option, i) => ({ option, who: matrix[i].flatMap((x, k) => (x === 1 ? [k] : [])) })), answered);
+  return { merged, key: col.key, label: col.label, answered, options: opts, totalSelections: opts.reduce((s, o) => s + o.n, 0) };
 }
 
 /** 응답자 특성 빈도 */

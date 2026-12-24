@@ -68,7 +68,7 @@ export function buildSurvey(dataset, codebook, opts = {}) {
   return {
     design, n, codebook, dataset, matching, baseSheet,
     rowIds: keep, column, values,
-    scales, demographics: ofRole("demographic"), texts: ofRole("text"), multis: ofRole("multi"),
+    scales, demographics: ofRole("demographic"), texts: ofRole("text"), singles: ofRole("single"), multis: ofRole("multi"),
     nps: ofRole("nps"), numerics: ofRole("numeric"), pairs, straightLiners,
     domains: codebook.domains,
     overall: scales.find(c => c.isOverall) || null,

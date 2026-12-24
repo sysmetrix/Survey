@@ -1,5 +1,5 @@
 // 앱 상태 저장소 + 분석 파이프라인 (브라우저 전용 계층이지만 DOM 미사용)
-import { buildCodebook, applySavedCodebook, lintCodebook, dataSheetCandidates } from "../model/codebook.js";
+import { buildCodebook, applySavedCodebook, lintCodebook, dataSheetCandidates, choiceSuggestions } from "../model/codebook.js";
 import { buildSurvey } from "../model/survey.js";
 import { analyzeSurvey, analyzeTexts } from "../analysis/run.js";
 import { cleanPast, comparePast, pastList } from "../analysis/past-compare.js";
@@ -230,7 +230,7 @@ function computeStats() {
   }
   const analysis = analyzeSurvey(survey, { scoreBasis: state.settings.scoreBasis });
   if (excludedCount) analysis.meta.straightLiners = straight;
-  statsCache = { dataset: state.dataset, key, textKey, value: { survey, analysis, straight, excludedCount } };
+  statsCache = { dataset: state.dataset, key, textKey, value: { survey, analysis, straight, excludedCount, choiceHints: choiceSuggestions(state.dataset, cb) } };
   return statsCache.value;
 }
 
@@ -241,13 +241,13 @@ export function compute() {
     if (!state.dirty && state.results && state.results.visibilityKey === visibilityKey) return state.results;
   const t0 = performance.now();
   const cb = state.codebook;
-  const { survey, analysis, straight, excludedCount } = computeStats();
+  const { survey, analysis, straight, excludedCount, choiceHints } = computeStats();
   const kpis = withPastActuals(state.kpis.filter(k => k.name), pastList(state.past), analysis, cb);
   const evaluation = kpis.length ? evaluateKpis(kpis, analysis, cb, state.settings.thresholds) : null;
   const lint = kpis.length || state.logicModel.goals.length ? lintEvaluation(state.logicModel, kpis, cb, analysis, state.settings.thresholds) : [];
   const past = comparePast(analysis, state.past, cb, { scoreBasis: state.settings.scoreBasis });
   const blocksRaw = buildReport({ analysis, past, evaluation, lint, logicModel: state.logicModel, codebook: cb, settings: { ...state.settings, excludedCount }, survey });
-  state.results = { survey, analysis, past, evaluation, lint, blocksRaw, straight, excludedCount, codebookWarnings: lintCodebook(cb), ms: Math.round(performance.now() - t0) };
+  state.results = { survey, analysis, past, evaluation, lint, blocksRaw, straight, excludedCount, choiceHints, codebookWarnings: lintCodebook(cb), ms: Math.round(performance.now() - t0) };
   // 재계산(설정 변경·화면 이동)마다 보내지 않고, 불러온 자료(파일명·헤더 해시·행 수)마다 한 번만
   const dataKey = analysisDataKey();
   if (dataKey !== lastAnalysisKey) { lastAnalysisKey = dataKey; trackEvent("dash", "analysis_complete"); }

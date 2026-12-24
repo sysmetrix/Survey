@@ -5,7 +5,7 @@ import { splitMulti } from "./recode.js";
 
 export const ROLES = {
   id: "응답자 ID", demographic: "응답자 특성", likert: "척도 문항", nps: "추천의향(NPS)",
-  multi: "복수응답", text: "주관식", numeric: "숫자(연속형)", timestamp: "응답일시", ignore: "분석 제외",
+  single: "선택형(하나 선택)", multi: "복수응답", text: "주관식", numeric: "숫자(연속형)", timestamp: "응답일시", ignore: "분석 제외",
 };
 
 const TIMESTAMP_RE = /타임스탬프|timestamp|응답\s*일시|제출\s*일시|응답\s*시간|작성\s*일시|제출\s*시간|제출\s*시각|시작\s*시간|완료\s*시간|submitted\s*at|submit\s*date|date\s*submitted|start\s*date|end\s*date|completed\s*at|created\s*at/i;
@@ -33,7 +33,33 @@ const BIRTH_YEAR_RE = /출생|생년|태어난/;
 const TENURE_YEAR_RE = /시작|가입|입사|등록|활동\s*시작/;
 const TEXT_RE = /의견|건의|바라는|좋았던|아쉬운|개선|자유|하고\s*싶은|이유|소감|제안|느낀\s*점|기타/;
 const OVERALL_RE = /전반적|전체적|종합\s*만족|총체적|전체\s*만족|전반\s*만족/;
-const MULTI_RE = /복수\s*(응답|선택|체크)|중복\s*(응답|선택|체크)|모두\s*(고르|골라|선택해|체크|표시)|select\s*all|check\s*all/i;
+const MULTI_RE = /복수\s*(응답|선택|체크)|중복\s*(응답|선택|체크)|(모두|전부)\s*(고르|고른|골라|선택|체크|표시)|(최대\s*)?\d\s*(개|가지)(까지|만|를|을|씩)?\s*(고르|골라|선택|체크)|select\s*all|check\s*all/i;
+/** 보기가 아니라 글로 답하게 한 문항 — 응답이 되풀이돼도 주관식으로 둔다 */
+const OPEN_RE = /자유|적어|써\s*주|작성|의견|건의|소감|제안|느낀\s*점|(좋았던|바라는|바랐던|아쉬운|아쉬웠던|불편한|개선할|개선이\s*필요한)\s*(점|사항|것|부분)|개선\s*(점|사항)|하고\s*싶은\s*(말|이야기)/;
+/** 고른 답으로 대상을 나누기보다 답의 비율을 보는 문항('가장 좋았던 활동', '재참여 의향', '어떻게 알게 되었나요') */
+const CHOICE_ASK_RE = /가장|의향|이유|희망|원하|선호|싶|알게|재참여|다시\s*참여|또\s*참여/;
+const TRAIT_WORD_RE = /성별|학년|나이|연령|지역|거주|사는|학교|학급|소속|신분|직업|직급|학력|전공|유형|횟수|몇|경험|적이|여부|유무|참여한\s*프로그램/;
+const QUESTION_RE = /어떤|무엇|어떻게|어디|왜|나요|까요|습니까|[?？]\s*$/;
+const isChoiceHeader = h => !isDemogHeader(h) && (CHOICE_ASK_RE.test(h) || (QUESTION_RE.test(h) && !TRAIT_WORD_RE.test(h)));
+/** 정해 둔 보기에서 고른 답인가 — 되풀이되는 몇 가지 답이 대부분을 차지한다(‘기타’에 직접 쓴 답이 조금 섞여도 됨) */
+function looksFixed(answers, n, maxOptions = 12) {
+  if (n < 20 || !answers.length) return false;
+  const counts = new Map();
+  answers.forEach(v => { const s = String(v).trim(); counts.set(s, (counts.get(s) || 0) + 1); });
+  const common = [...counts].filter(([, k]) => k >= Math.max(3, n * 0.04));
+  return common.length >= 2 && common.length <= maxOptions && common.reduce((s, [, k]) => s + k, 0) >= answers.length * 0.75 && common.reduce((s, [v]) => s + v.length, 0) / common.length <= 25;
+}
+/** 쉼표가 든 보기("봉사시간, 스펙 때문에")는 조각이 늘 붙어 다니므로 한 보기로 되돌린 복수응답 보기 목록 */
+export function multiOptions(values) {
+  const rows = values.filter(v => !isBlank(v)).map(v => String(v)), lists = rows.map(v => splitMulti(v)), count = new Map(), next = new Map();
+  lists.forEach(ts => ts.forEach((t, i) => { count.set(t, (count.get(t) || 0) + 1); if (i + 1 < ts.length) { const k = `${t}\u0001${ts[i + 1]}`; next.set(k, (next.get(k) || 0) + 1); } }));
+  const after = new Map();
+  if (rows.length >= 20) for (const [k, c] of next) { const [a, b] = k.split("\u0001"); if (a !== b && c >= 5 && count.get(a) === c && count.get(b) === c && rows.some(r => r.includes(`${a}, ${b}`))) after.set(a, b); }
+  const tails = new Set(after.values());
+  const out = [...count.keys()].filter(t => !tails.has(t)).map(t => { const parts = [t]; while (after.has(parts.at(-1)) && parts.length < 6) parts.push(after.get(parts.at(-1))); return parts.join(", "); });
+  // 묶은 보기가 따로 하나뿐이면 복수응답이 아니라 쉼표가 든 답일 수 있어 그대로 둔다
+  return out.length >= 2 ? out : [...count.keys()];
+}
 const YESNO_RE = /여부|유무|예\s*\/\s*아니|O\s*\/\s*X|(있|했|였|았|었)(나요|습니까|는지)/i;
 const OPINION_RE = /만족|도움|유익|친절|적절|흥미|편리|추천|좋|느끼|느낀|생각|수준|정도|다\s*[.*]?\s*(\([^)]*\)|\[[^\]]*\])?\s*$/;
 const DATE_VALUE_RE = /^\d{4}[./-]\s?\d{1,2}[./-]\s?\d{1,2}/;
@@ -68,6 +94,9 @@ export const isLooseTime = header => LOOSE_TIME_RE.test(String(header)) && !!par
 /** 문항 짝 비교용 키 */
 export const normKey = s => String(s ?? "").replace(/^\s*(Q|문항|문)?\s*\d+(-\d+)?\s*[.)\]:]\s*/i, "").replace(/[\s?？.,·*]/g, "").toLowerCase();
 
+/** "귀하의 성별을 선택해 주세요" → "성별" (표와 문장에 그대로 쓰면 '성별을 선택해 주세요에 따른 비교'가 되므로) */
+const TRAIT_ASK_LABEL_RE = /^(?:(?:귀하|본인|당신|자신|참여자|응답자)(?:의|은|는)?\s*)?(성별|학년|연령대?|나이|거주\s*지역|학교급|소속|직업)\s*(?:은|는|이|가|을|를)?\s*(?:무엇(?:입니까|인가요|이에요|인지)?|어떻게\s*되(?:나요|십니까|세요|시나요)|어디(?:입니까|인가요)|(?:선택|표시|체크|입력)\s*해?\s*(?:주세요|주십시오)|(?:골라|적어|써)\s*(?:주세요|주십시오))\s*[.?？]?$/;
+
 /** 표시용 문항명 — 번호·필수 표시·물음표만 정리하고 내용은 자르지 않음(보고서에서 문항이 잘리지 않도록) */
 export function shortLabel(header, { keepTime = false } = {}) {
   let h = String(header ?? "").trim();
@@ -78,9 +107,11 @@ export function shortLabel(header, { keepTime = false } = {}) {
   h = h.replace(/^\s*(\[필수\]|\(필수\)|\*|※)\s*/, "")
     .replace(/\s*(\(필수\)|\[필수\]|\(required\)|\*필수)\s*/gi, " ")
     .replace(/^\s*(Q|문항|문)?\s*\d+(-\d+)?\s*[.)\]:]\s*/i, "")
+    .replace(/\s*[(\[][^()[\]]*(모두|복수|중복|최대|전부|\d\s*(개|가지))[^()[\]]*(선택|응답|체크|고르|골라|가능)[^()[\]]*[)\]]\s*$/, "")
     .replace(/\s*[?？]\s*$/, "")
     .replace(/\s*\*\s*$/, "")
     .trim();
+  h = h.match(TRAIT_ASK_LABEL_RE)?.[1] ?? h;
   return h.length > 300 ? h.slice(0, 299) + "…" : h;
 }
 
@@ -151,8 +182,8 @@ export function detectColumn(header, values) {
   // '복수응답·모두 선택' 문항은 "1, 3" 같은 숫자 코드라도 척도로 읽지 않는다
   const tokens = nonBlank.flatMap(v => splitMulti(v));
   const tset = new Set(tokens);
-  if (MULTI_RE.test(h) && tset.size <= 30 && (tset.size <= tokens.length * 0.5 || nonBlank.some(v => /,|;|\n/.test(String(v)))) && !matchLabelSet(nonBlank)) {
-    return { role: "multi", options: [...tset], delimiter: ",", confidence: 0.85, reason: "복수응답 문항 이름" };
+  if (MULTI_RE.test(h) && (tset.size <= 30 || looksFixed(tokens, n, 30)) && (tset.size <= tokens.length * 0.5 || nonBlank.some(v => /,|;|\n/.test(String(v)))) && !matchLabelSet(nonBlank)) {
+    return { role: "multi", options: multiOptions(nonBlank), delimiter: ",", confidence: 0.85, reason: "복수응답 문항 이름" };
   }
 
   // '해당 없음'·'-' 같은 칸은 척도인지 가르는 비율에서 빼고, 결측 후보로 알려 준다(많이 섞여도 문항이 분석에서 사라지지 않게)
@@ -244,21 +275,24 @@ function isSingleChoice(nonBlank, distinct) {
 function detectWords(h, nonBlank, { tokens, tset, distinct }) {
   const n = nonBlank.length;
   const catLimit = n < 20 ? Math.max(2, Math.ceil(n * 0.6)) : Math.min(20, n * 0.5);
-  if (!TEXT_RE.test(h) && distinct.size >= 2 && distinct.size <= catLimit && isSingleChoice(nonBlank, distinct)) return { role: "demographic", confidence: 0.65, reason: `범주 ${distinct.size}개(쉼표가 들어간 보기)` };
+  const fixed = looksFixed(nonBlank, n), fixedTokens = looksFixed(tokens, n, 30);
+  // '이유'·'좋았던 활동'처럼 주관식에 흔한 말이 있어도 보기에서 고른 답이면 주관식으로 보지 않는다
+  const open = TEXT_RE.test(h) && (OPEN_RE.test(h) || !(fixed || fixedTokens)), choice = isChoiceHeader(h) ? "single" : "demographic";
+  if (!open && distinct.size >= 2 && (distinct.size <= catLimit || fixed) && isSingleChoice(nonBlank, distinct)) return { role: choice, confidence: 0.65, reason: `범주 ${distinct.size}개(쉼표가 들어간 보기)` };
 
   // 복수응답
   const withDelim = nonBlank.filter(v => splitMulti(v).length > 1).length;
-  if (withDelim / n >= 0.15 && !TEXT_RE.test(h)) {
-    if (tset.size <= 30 && tset.size <= tokens.length * 0.5) {
-      return { role: "multi", options: [...tset], delimiter: ",", confidence: 0.7, reason: `구분자 포함 응답 ${Math.round(withDelim / n * 100)}%` };
+  if (withDelim / n >= 0.15 && !open) {
+    if ((tset.size <= 30 && tset.size <= tokens.length * 0.5) || fixedTokens) {
+      return { role: "multi", options: multiOptions(nonBlank), delimiter: ",", confidence: 0.7, reason: `구분자 포함 응답 ${Math.round(withDelim / n * 100)}%` };
     }
   }
 
   const avgLen = nonBlank.reduce((s, v) => s + String(v).length, 0) / n;
-  if (!TEXT_RE.test(h) && distinct.size >= 1 && distinct.size <= catLimit && avgLen <= 20) {
-    return { role: "demographic", confidence: DEMOG_RE.test(h) ? 0.9 : 0.7, reason: `범주 ${distinct.size}개` };
+  if (!open && distinct.size >= 1 && ((distinct.size <= catLimit && avgLen <= 20) || (fixed && choice === "single"))) {
+    return { role: distinct.size > 1 ? choice : "demographic", confidence: DEMOG_RE.test(h) ? 0.9 : 0.7, reason: choice === "single" ? `보기에서 하나를 고른 답 ${distinct.size}가지` : `범주 ${distinct.size}개` };
   }
-  if (avgLen > 5 || TEXT_RE.test(h)) return { role: "text", confidence: 0.8, reason: `평균 ${Math.round(avgLen)}자` };
+  if (avgLen > 5 || open) return { role: "text", confidence: 0.8, reason: `평균 ${Math.round(avgLen)}자` };
   // 짧은 글자값이 대부분 서로 다르면 이름·별칭 등 개인을 가리키는 값일 수 있어 집단 구분에 쓰지 않는다
   if (n >= 3 && distinct.size > n * 0.6 && !DEMOG_RE.test(h)) return { role: "ignore", confidence: 0.5, reason: "값이 대부분 서로 달라 개인 식별 정보일 수 있음" };
   return { role: distinct.size <= 20 ? "demographic" : "ignore", confidence: 0.4, reason: "판별 불확실" };

@@ -11,7 +11,7 @@ import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
 import { kpiDigits, METRICS, shownRate, kpiRateText } from "../evaluation/kpi.js";
-import { score100, currentNps, npsTimeTag, npsHeadline } from "../analysis/items.js";
+import { choiceItems, score100, currentNps, npsTimeTag, npsHeadline } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
 import { koDate, round } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
@@ -212,7 +212,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
   const scaleRanges = [...new Set([...scaleCols.map(c => c.scale), ...(scaleCols.length ? [] : (P?.items || []).map(i => i.scale))].filter(Boolean).map(s => `${s.min}~${s.max}점`))];
   const parts = [
     A.items.length && `척도 문항 ${A.items.length}개`, A.numerics?.length && `연속형 수치 문항 ${A.numerics.length}개`, P && `사전·사후 척도 문항 ${P.items.length}쌍`, P?.numericItems?.length && `사전·사후 연속형 수치 ${P.numericItems.length}쌍`,
-    A.nps.length && `추천의향 ${A.nps.length}개`, A.multi.length && `복수응답 ${A.multi.length}개`, A.text.length && `주관식 ${A.text.length}개`,
+    A.nps.length && `추천의향 ${A.nps.length}개`, A.single?.length && `선택형 ${A.single.length}개`, A.multi.length && `복수응답 ${A.multi.length}개`, A.text.length && `주관식 ${A.text.length}개`,
   ].filter(Boolean);
   const ov = [
     B("s.design", 1, `조사 설계: ${DESIGN_LABELS[A.meta.design]}`, true),
@@ -455,14 +455,6 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
         push({ type: "figure", caption: `${n.label}${npsTimeTag(n, A.nps)} 응답 구성`, chart: { kind: "npsBar", data: n }, widthMm: 150 });
       });
     }
-    if (A.multi.length) {
-      push(H(2, "복수응답 문항"));
-      A.multi.forEach(m => {
-        const topO = m.options[0];
-        if (topO) bullets([B(`multi.${m.key}`, 1, `${josa(q(m.label), "은")} ${josa(topNames([...m.options].sort((a, b) => b.n - a.n), o => String(o.n), o => q(o.option), "항목"), "이")} ${f1(topO.pct)}%로 가장 많이 선택됨`)]);
-        push({ type: "table", caption: `${m.label}(복수응답)`, unit: "(단위: 명, %)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }], rows: [[cellH("항목"), cellH("응답 수"), cellH("비율")], ...m.options.map(o => [{ text: o.option, align: "LEFT" }, String(o.n), f1(o.pct)])], notes: [`주: 비율의 분모는 해당 문항 응답자 ${m.answered}명(복수응답으로 합계가 100%를 넘을 수 있음)`] });
-      });
-    }
     if (A.ipa) {
       push(H(2, "중요도–만족도 분석(IPA)"));
       const focus = A.ipa.points.filter(p => p.quadrant === "집중 개선"), keep = A.ipa.points.filter(p => p.quadrant === "유지·강화"), hold = A.ipa.points.filter(p => p.quadrant === "판단 보류");
@@ -474,6 +466,20 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       ]);
       push({ type: "figure", caption: "중요도–만족도 매트릭스", chart: { kind: "ipaScatter", data: A.ipa.points, opts: { meanI: A.ipa.meanImportance, meanP: A.ipa.meanPerformance } }, notes: [`점선: 평균, 음영: 집중 개선 영역${hold.length ? "(음영 안이라도 전반 만족도와의 관련이 통계적으로 확인된 문항만 집중 개선으로 봄)" : ""}`] });
     }
+  }
+
+  // ───── 선택형·복수응답 문항 (척도 문항이 없는 설문에서도 실린다) ─────
+  const choices = choiceItems(A, CB);
+  if (choices.length) {
+    push(H(1, "선택 문항 분석"));
+    choices.forEach(m => {
+      const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top?.n);
+      push(H(2, m.label));
+      if (top) bullets([B(`${m.one ? "single" : "multi"}.${m.key}`, 1, tied.length > 1 && tied.length === m.options.length ? `${tied.length}개 항목이 ${f1(top.pct)}%(${top.n}명)로 같음` : `${josa(topNames(named, o => String(o.n), o => q(o.option), "항목"), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%(${top.n}명)로 가장 많${m.one ? "음" : "이 선택됨"}`)]);
+      push({ type: "table", caption: `${m.label}${m.one ? "" : "(복수응답)"}`, unit: "(단위: 명, %)", columns: [{ weight: 3, align: "LEFT" }, { weight: 1 }, { weight: 1 }], rows: [[cellH("항목"), cellH("응답 수"), cellH("비율")], ...m.options.map(o => [{ text: o.option, align: "LEFT" }, String(o.n), f1(o.pct)])],
+        notes: [`주: 비율의 분모는 해당 문항 응답자 ${m.answered}명${m.one ? "" : "(복수응답으로 합계가 100%를 넘을 수 있음)"}`, m.merged && `주: 직접 쓴 답과 한두 명만 고른 항목 ${m.merged}가지는 개인이 드러나지 않도록 ‘기타’로 묶음`].filter(Boolean) });
+      if (named.length >= 3) push({ type: "figure", caption: `${m.label} 응답 비율`, chart: { kind: "hbar", data: m.options.slice(0, 12).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, unit: "%", valueFmt: f1 } } });
+    });
   }
 
   // ───── 지난 조사와 비교 (지난 조사를 고른 경우만) ─────

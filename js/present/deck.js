@@ -8,7 +8,7 @@ import { josa } from "../narrative/josa.js";
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { labelGroups, reverseTag, REVERSE_FIG_NOTE, RETRO_NOTE, overallOutlook, kpiTargetText, kpiActualText, kpiDiffText, kpiPastText } from "../report/build-report.js";
 import { displayCross, MERGED_LABEL } from "../narrative/small-groups.js";
-import { score100, currentNps, npsHeadline } from "../analysis/items.js";
+import { choiceItems, score100, currentNps, npsHeadline } from "../analysis/items.js";
 import { koDate } from "../core/util.js";
 import { isFeatureOn } from "../admin/flags-client.js";
 import { measurementResults } from "../evaluation/measurement-results.js";
@@ -192,6 +192,19 @@ export function buildDeck({ analysis: A, evaluation: E = null, logicModel: LM = 
       source: "통계 검정 없이 점수만 비교 · 세로축은 값이 있는 구간만 확대",
     });
   }
+
+  // 7-1. 선택형·복수응답 문항 (설문 순서대로 최대 4장)
+  choiceItems(A, CB).filter(m => m.options.filter(o => !o.other).length >= 2).slice(0, 4).forEach(m => {
+    const named = m.options.filter(o => !o.other), top = named[0], tied = named.filter(o => o.n === top.n);
+    add({ id: `choice-${m.key}`,
+      type: "chart", section: "선택 문항",
+      title: tied.length > 2 ? `${q(short(m.label, 24))}에 대한 답이 고르게 나뉩니다` : `${josa(tied.map(o => q(short(o.option, 18))).join(", "), "이")} ${tied.length > 1 ? "각각 " : ""}${f1(top.pct)}%로 가장 많습니다`,
+      subtitle: m.label,
+      chart: { kind: "hbar", data: m.options.slice(0, 10).map(o => ({ label: o.option, value: o.pct })), opts: { max: 100, width: 900, labelWidth: 280, unit: "%", valueFmt: f1 } },
+      notes: m.options.map(o => `${o.option}: ${o.n}명(${f1(o.pct)}%)`),
+      source: `응답자 ${m.answered}명${m.one ? "" : " · 복수응답으로 합계가 100%를 넘을 수 있음"}`,
+    });
+  });
 
   // 8. 중요도–만족도
   if (A.ipa) {
