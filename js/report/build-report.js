@@ -10,7 +10,7 @@ import { displayCross, displayLevels, MERGE_NOTE, OMIT_NOTE } from "../narrative
 import { DESIGN_LABELS } from "../model/codebook.js";
 import { LABEL_SETS, mapWithSet } from "../model/label-sets.js";
 import { hasLogicModel, hasProgramInfo, LOGIC_STAGES } from "../evaluation/logic-model.js";
-import { kpiDigits, METRICS, shownRate, kpiRateText } from "../evaluation/kpi.js";
+import { kpiDigits, METRICS, shownRate, kpiRateText, targetText } from "../evaluation/kpi.js";
 import { choiceItems, score100, currentNps, npsTimeTag, npsHeadline } from "../analysis/items.js";
 import { alphaLabel } from "../stats/effectsize.js";
 import { koDate, round } from "../core/util.js";
@@ -125,7 +125,7 @@ export function overallOutlook(A, E, t) {
   const good = !satLow && !declined.length && !droppedNoTest.length && !allDeclined && !manyNegative && (Number.isFinite(sat) || allUp || allAchieved);
   return { sat, satLow, declined, droppedNoTest, allDeclined, good };
 }
-const PCT_LIKE = new Set(["score100", "top2", "postScore100", "improvedRate", "prepostDiff100"]);
+const PCT_LIKE = new Set(["score100", "top2", "postScore100", "improvedRate", "prepostDiff100", "optionRate"]);
 
 export function buildReport({ analysis: A, evaluation: E = null, lint = [], logicModel: LM = null, codebook: CB, settings: S = {}, survey = null, past = null }) {
   const t = { ...DEFAULT_THRESHOLDS, ...(S.thresholds || {}) };
@@ -273,7 +273,7 @@ export function buildReport({ analysis: A, evaluation: E = null, lint = [], logi
       const m = METRICS[r.metric] || METRICS.manual;
       const shade = r.judgment === "달성" ? "good" : r.judgment === "대체로 달성" ? "mid" : r.judgment === "미달성" ? "bad" : null;
       rows.push([
-        { text: r.name, align: "LEFT" }, r.stage, { text: m.label + (r.targetRef && m.kind !== "manual" ? `\n(${r.targetRef})` : ""), align: "LEFT" },
+        { text: r.name, align: "LEFT" }, r.stage, { text: m.label + (r.targetRef && m.kind !== "manual" ? `\n(${targetText(r, CB)})` : ""), align: "LEFT" },
         kpiTarget(r), kpiActualValue(r),
         Number.isFinite(r.rate) ? f1(shownRate(r, t)) : r.criterion ? kpiRateText(r, t) : "-", { text: r.judgment, shade, bold: true },
       ]);

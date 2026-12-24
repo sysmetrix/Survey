@@ -488,6 +488,16 @@ try {
   await shot("5f-choice");
   if (!await evaluate(`import('./js/ui/store.js').then(m => m.deckSlides().some(s => s.id === 'choice-s0c1'))`, true)) throw new Error("선택 문항이 발표 자료에 없음");
   results.push("선택형 문항 OK (주관식으로 읽은 문항 바꾸기, 보고서 표·그래프, 발표)");
+
+  // 보기 선택 비율 지표: 문항과 보기를 고르면 실적이 계산된다
+  await evaluate(`(async () => { const m = await import('./js/ui/store.js'); m.state.kpis = [{ id: 'K1', name: '직업 체험 선호', stage: '단기성과', metric: 'optionRate', targetRef: '@item:s0c1', options: [], target: 40, direction: 'up', unit: '%' }]; m.invalidate(); location.hash = '#/business'; })()`, true);
+  await waitFor(`!!document.querySelector('[data-act="kpi-tab"][data-tab="quick"]')`);
+  await evaluate(`document.querySelector('[data-act="kpi-tab"][data-tab="quick"]').click()`);
+  await waitFor(`document.querySelectorAll('.kpi-opts input').length === 3`);
+  await evaluate(`document.querySelector('.kpi-opts input[value="직업 체험"]').click()`);
+  await waitFor(`document.querySelector('.kpi-result-strip b')?.textContent === '50%'`);
+  await waitFor(`document.querySelector('.kpi-opts input[value="직업 체험"]')?.checked`);
+  results.push("보기 선택 비율 지표 OK (보기 고르기, 실적 계산)");
   }
 
   if (part("a11y")) {

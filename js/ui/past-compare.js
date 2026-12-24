@@ -50,7 +50,7 @@ function pickers(label) {
 
 /** 설정이 바뀌어 다시 계산해야 하는 조사 안내. 지난 응답이 메모리에 있으면 단추 하나로 다시 계산한다 */
 function staleNote(saved) {
-  const straight = saved.some(x => x.excludeStraight !== state.excludeStraight), kpi = state.kpis.some(k => k.name && METRICS[k.metric]?.kind !== "manual") && saved.some(x => kpiValuesStale(x, state.settings.scoreBasis || "exact"));
+  const straight = saved.some(x => x.excludeStraight !== state.excludeStraight), kpi = state.kpis.some(k => k.name && METRICS[k.metric]?.kind !== "manual") && saved.some(x => kpiValuesStale(x, state.settings.scoreBasis || "exact", state.kpis));
   if (!straight && !kpi) return "";
   const why = straight ? "‘불성실 응답 제외’를 바꾸기 전에 계산한 지난 점수가 있습니다." : "성과지표의 지난 실적이 빠진 조사가 있습니다.";
   return `<p class="hint warn-hint">${why} ${saved.every(x => sources().has(x.sid)) ? `<button class="btn sm" data-act="past-refresh">다시 계산</button>` : "같은 지난 응답 파일을 다시 고르면 새로 계산합니다."}</p>`;

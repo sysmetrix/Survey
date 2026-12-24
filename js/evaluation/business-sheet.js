@@ -1,7 +1,7 @@
 // 엑셀 '사업정보'·'성과지표' 시트 → 논리모형·KPI
 import { isBlank } from "../core/util.js";
 import { normalizeLogicModel, KPI_STAGES } from "./logic-model.js";
-import { metricFromText } from "./kpi.js";
+import { metricFromText, cleanOptions } from "./kpi.js";
 import { normalizeEvidenceRef } from "./reference-evidence.js";
 
 export const ITEM_MAP = [
@@ -49,7 +49,7 @@ export function parseKpiSheet(sheet, logicModel) {
   const c = {
     id: col(/지표id|지표번호|^id$|번호/i), name: col(/지표명|성과지표$|지표$/), stage: col(/단계/), goal: col(/연계목표|목표명|추진목표/),
     method: col(/측정방법|측정방식|산출방식|설문지표/), target: col(/목표값|목표치|^목표$/), actual: col(/실적값|실적/),
-    ref: col(/대상문항|문항|영역/), dir: col(/방향/), unit: col(/단위/), note: col(/산식|비고|측정도구/),
+    ref: col(/대상문항|문항|영역/), dir: col(/방향/), unit: col(/단위/), options: col(/보기/), note: col(/산식|비고|측정도구/),
     evidenceRef: col(/근거id|레퍼런스id|evidenceref/i), evidenceRationale: col(/근거적용사유|적용사유|evidencerationale/i),
     evidenceReviewed: col(/원문검토|검토확인|evidencereviewed/i),
   };
@@ -66,6 +66,7 @@ export function parseKpiSheet(sheet, logicModel) {
     return {
       id: String(get("id") ?? `K${i + 1}`).trim() || `K${i + 1}`, name, stage, goalId: goal ? goal.id : "",
       metric: metricFromText(get("method")), targetRef: String(get("ref") ?? "").trim(),
+      ...(isBlank(get("options")) ? {} : { options: cleanOptions(String(get("options"))) }),
       target: num(get("target")), actual: num(get("actual")),
       direction: /하향|감소|낮을/.test(String(get("dir") ?? "")) ? "down" : "up",
       unit: String(get("unit") ?? "").trim(), note: String(get("note") ?? "").trim(),

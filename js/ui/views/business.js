@@ -2,7 +2,7 @@
 // 처음 쓰는 직원도 부담 없도록: 성과지표는 '빠른 추가'로 시작, 사업정보·논리모형은 항상 펼쳐서 바로 보여줌
 import { state, compute, invalidate } from "../store.js";
 import { LOGIC_STAGES, KPI_STAGES, normalizeLogicModel, hasLogicModel, hasProgramInfo, emptyLogicModel } from "../../evaluation/logic-model.js";
-import { METRICS, newKpi } from "../../evaluation/kpi.js";
+import { METRICS, newKpi, cleanOptions, pickOptions, choiceOf, resolveTarget } from "../../evaluation/kpi.js";
 import { readBusinessFromHwpx, tagDraftKpis, previewPlanDocDraft } from "../../evaluation/business-doc.js";
 import { readHwpxText } from "../../report/hwpx/read.js";
 import { loadJSZip } from "../jszip-loader.js";
@@ -15,7 +15,7 @@ import { icon } from "../icons.js";
 import { isFeatureOn, isAdminPreview } from "../../admin/flags-client.js";
 import { PROGRAM_FIELD_EXAMPLES, LOGIC_STAGE_EXAMPLES, BACKGROUND_EXAMPLE, PURPOSE_EXAMPLE, GOALS_EXAMPLE } from "../examples.js";
 import { measurementQuality, summarizeQuality, measurementQualityLabel } from "../../evaluation/measurement-quality.js";
-import { kpiCards, PURPOSES } from "../kpi-cards.js";
+import { kpiCards, optionPicker, PURPOSES } from "../kpi-cards.js";
 import { kpiPastText } from "../../report/build-report.js";
 import { normalizeEvidenceRef } from "../../evaluation/reference-evidence.js";
 import { renderMeasurement, measurementActions, clearMeasurementDrafts } from "../measurement-workbench.js";
@@ -79,6 +79,22 @@ function findTarget(r, keywords) {
   return labels.find(l => keywords.some(k => l.includes(k))) || "";
 }
 
+/** 선택형·복수응답 문항 목록 */
+const choiceTargets = () => state.codebook.columns.filter(c => ["single", "multi"].includes(c.role)).map(c => ({ value: `@item:${c.key}`, label: `${c.label}${c.time ? ` (${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind: "choice" }));
+/** 지표가 가리키는 문항 키(엑셀에서 문항 이름으로 적은 지표 포함) */
+const choiceKey = k => { const t = k.targetRef ? resolveTarget(k.targetRef, state.codebook, "optionRate") : null; return t?.ids.length === 1 && !t.missing.length ? t.ids[0] : ""; };
+
+/** 보기 선택 비율 추천: 참여 의향을 묻는 문항이 있으면 ‘있다’ 쪽 보기까지, 없으면 문항과 보기를 직접 고르게 한다 */
+function optionKpi(A) {
+  const items = [...(A.single || []), ...(A.multi || [])];
+  if (!items.length) return null;
+  const base = { stage: "단기성과", metric: "optionRate", unit: "%" };
+  const it = (A.single || []).find(x => /의향|재참여|다시\s*참여/.test(x.label));
+  const yes = it ? it.raw.map(o => o.option).filter(o => /있(?:다|음|어|습|는)|그렇|^(?:네|예)(?:$|[\s,.])|희망|하겠|할\s*것|하고\s*싶/.test(o) && !/없|않|아니|모르|모름/.test(o)) : [];
+  if (!yes.length) return { id: "option", label: "특정 보기를 고른 비율", kpi: { ...base, name: "보기 선택 비율", targetRef: "", options: [], target: null } };
+  return { id: "option", label: `${it.label.length > 14 ? it.label.slice(0, 14) + "…" : it.label} 80% 이상`, kpi: { ...base, name: /(?:나요|가요|까요|까|\?)$/.test(it.label) ? "참여 의향이 있다고 답한 비율" : `${it.label} 비율`, targetRef: `@item:${it.key}`, options: yes, target: 80 } };
+}
+
 /** 데이터에 맞는 빠른 추가 지표 */
 function quickKpis(r) {
   const A = r.analysis, P = A.prepost;
@@ -95,6 +111,7 @@ function quickKpis(r) {
     A.nps.length && { id: "nps", label: "추천지수(NPS) 30점 이상", kpi: { name: "순추천지수(NPS)", stage: "단기성과", metric: "nps", targetRef: A.nps[0].label, target: 30, unit: "점" } },
     P && { id: "diff", label: "사전·사후 0.3점 향상", kpi: { name: "참여 전후 향상도", stage: "단기성과", metric: "prepostDiff", targetRef: "전체", target: 0.3, unit: "점" } },
     P && { id: "improved", label: "향상자 비율 60% 이상", kpi: { name: "향상자 비율", stage: "중기성과", metric: "improvedRate", targetRef: "전체", target: 60, unit: "%" } },
+    optionKpi(A),
     { id: "count", label: "참여 인원 (직접 입력)", kpi: { name: "참여 인원(실인원)", stage: "산출", metric: "manual", target: null, unit: "명" } },
     { id: "sessions", label: "운영 횟수 (직접 입력)", kpi: { name: "프로그램 운영 횟수", stage: "산출", metric: "manual", target: null, unit: "회" } },
     // 청소년 사업 성과지표(여성가족부·한국청소년정책연구원 「인구감소지역 청소년 성장지원 성과지표 개발」 2024.12.23 참고)
@@ -112,6 +129,7 @@ function quickKpiHelp(qk) {
   if (["sat", "top2", "nps"].includes(id)) return "참여자의 반응·만족을 확인하는 지표입니다.";
   if (["diff", "improved"].includes(id)) return "참여 전후 변화가 있는지 확인하는 지표입니다.";
   if (["count", "sessions", "activityExp"].includes(id)) return "운영 실적을 직접 입력하는 산출 지표입니다.";
+  if (id === "option") return "보기에서 고르는 문항에서 정한 보기를 고른 사람의 비율입니다.";
   return "설문 문항과 연결해 자동으로 계산합니다.";
 }
 
@@ -130,6 +148,7 @@ function kpiTable(r) {
   const adeqOn = isFeatureOn("kpiTargetAdequacy"); // 관리자 전용 미리보기 — 전년 실적 입력·목표 적정성 경고
   const trendOn = isFeatureOn("kpiTrendChart"); // 관리자 전용 미리보기 — 전년·목표·실적 추이 막대
   const prevColOn = adeqOn || trendOn; // 두 기능이 '전년 실적' 입력칸을 공유
+  const choices = choiceTargets();
   const rows = state.kpis.map((k, i) => {
     const res = results.get(k.id);
     const m = METRICS[k.metric] || METRICS.manual;
@@ -140,7 +159,7 @@ function kpiTable(r) {
     return `<tr>
       <td class="k-name"><input class="in" value="${esc(k.name)}" placeholder="예: 진로 관심 향상도" data-change="kpi" data-i="${i}" data-field="name" aria-label="'${rowTag}' 지표명"><input class="in xs" value="${esc(k.id)}" data-change="kpi" data-i="${i}" data-field="id" aria-label="'${rowTag}' ID"></td>
       <td class="k-stage"><select class="in" data-change="kpi" data-i="${i}" data-field="stage" aria-label="'${rowTag}' 단계">${KPI_STAGES.map(s => option(s, s, k.stage === s)).join("")}</select><select class="in" data-change="kpi" data-i="${i}" data-field="goalId" aria-label="'${rowTag}' 연계목표">${option("", "-", !k.goalId)}${goals.map((g, gi) => option(g.id, `목표${gi + 1}`, k.goalId === g.id)).join("")}</select></td>
-      <td class="k-metric"><select class="in" data-change="kpi" data-i="${i}" data-field="metric" aria-label="'${rowTag}' 측정 방법">${Object.entries(METRICS).map(([key, mm]) => option(key, mm.label, k.metric === key)).join("")}</select>${m.kind === "manual" || k.metric === "responseCount" ? `<span class="muted small">-</span>` : `<input class="in" list="targetList" value="${esc(k.targetRef)}" placeholder="전체 / 영역 / 문항" data-change="kpi" data-i="${i}" data-field="targetRef" aria-label="'${rowTag}' 대상">`}${k.metric === "numericAboveRate" ? `<input class="in num" type="number" step="any" value="${esc(k.sourceThreshold ?? "")}" placeholder="기준값 이상" data-change="kpi" data-i="${i}" data-field="sourceThreshold" aria-label="'${rowTag}' 기준값 이상">` : ""}</td>
+      <td class="k-metric"><select class="in" data-change="kpi" data-i="${i}" data-field="metric" aria-label="'${rowTag}' 측정 방법">${Object.entries(METRICS).map(([key, mm]) => option(key, mm.label, k.metric === key)).join("")}</select>${m.kind === "manual" || k.metric === "responseCount" ? `<span class="muted small">-</span>` : k.metric === "optionRate" ? `<select class="in" data-change="kpi" data-i="${i}" data-field="targetRef" aria-label="'${rowTag}' 대상">${option("", choices.length ? "문항을 선택하세요" : "선택형·복수응답 문항 없음", !choiceKey(k))}${choices.map(t => option(t.value, t.label, t.value === `@item:${choiceKey(k)}`)).join("")}</select>${optionPicker(k, i, r.analysis, choiceKey(k))}` : `<input class="in" list="targetList" value="${esc(k.targetRef)}" placeholder="전체 / 영역 / 문항" data-change="kpi" data-i="${i}" data-field="targetRef" aria-label="'${rowTag}' 대상">`}${k.metric === "numericAboveRate" ? `<input class="in num" type="number" step="any" value="${esc(k.sourceThreshold ?? "")}" placeholder="기준값 이상" data-change="kpi" data-i="${i}" data-field="sourceThreshold" aria-label="'${rowTag}' 기준값 이상">` : ""}</td>
       <td><input class="in num" type="number" step="any" value="${esc(k.target ?? "")}" data-change="kpi" data-i="${i}" data-field="target" aria-label="'${rowTag}' 목표"></td>
       <td>${m.kind === "manual" ? `<input class="in num" type="number" step="any" value="${esc(k.actual ?? "")}" data-change="kpi" data-i="${i}" data-field="actual" aria-label="'${rowTag}' 실적">` : `<span class="calc">${val(res?.actualValue)}</span>`}${!prevColOn && state.past && Number.isFinite(res?.pastActuals?.[0]) ? `<span class="k-past small muted">지난 조사 ${kpiPastText(res, res.pastActuals[0])}</span>` : ""}</td>
       ${prevColOn ? `<td><input class="in num" type="number" step="any" value="${esc(k.prevActual ?? "")}" placeholder="${state.past && Number.isFinite(res?.pastActuals?.[0]) ? val(res.pastActuals[0]) : "선택"}" data-change="kpi" data-i="${i}" data-field="prevActual" aria-label="'${rowTag}' 전년 실적">${adeqOn && res?.targetCaution ? `<div class="small warn-text" title="${esc(res.targetCaution)}">${icon("alert", 12)} 목표 검토</div>` : ""}</td>` : ""}
@@ -171,7 +190,7 @@ export function render() {
   const adminTabOn = ["measurementQuality", "surveyVersioning", "competencyProfile", "standardComparisons"].some(isFeatureOn);
   const validTabs = new Set(["quick", "table", "guide", ...(adminTabOn ? ["admin"] : [])]);
   if (!validTabs.has(kpiTab)) kpiTab = "quick";
-  const targetChoices = [...state.codebook.domains.map(d => ({value:`@domain:${d.id}`,label:`영역: ${d.name}`, kind:"scale"})), ...state.codebook.columns.filter(c=>["likert","nps"].includes(c.role)).map(c=>({value:`@item:${c.key}`,label:`${c.label} ${c.time ? `(${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind:"scale"})), ...state.codebook.columns.filter(c=>c.role === "numeric").map(c=>({value:`@item:${c.key}`,label:`${c.label} · 연속형 수치${c.time ? ` (${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind:"numeric"}))];
+  const targetChoices = [...state.codebook.domains.map(d => ({value:`@domain:${d.id}`,label:`영역: ${d.name}`, kind:"scale"})), ...state.codebook.columns.filter(c=>["likert","nps"].includes(c.role)).map(c=>({value:`@item:${c.key}`,label:`${c.label} ${c.time ? `(${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind:"scale"})), ...state.codebook.columns.filter(c=>c.role === "numeric").map(c=>({value:`@item:${c.key}`,label:`${c.label} · 연속형 수치${c.time ? ` (${c.time === "pre" ? "사전" : "사후"})` : ""}`, kind:"numeric"})), ...choiceTargets()];
   const emptyKpi = `<div class="empty-inline">${icon("chart", 22)}<div><b>아직 성과지표가 없습니다</b><p class="small muted">평가할 지표를 추가한 뒤 측정 대상과 목표를 확인하세요. 목표 없이도 실적을 확인할 수 있습니다.</p></div></div>`;
   const kpiTabs = guided ? `<nav class="tabs kpi-workspace-tabs" aria-label="성과지표 작업 영역"><button class="tab${kpiTab === "quick" ? " on" : ""}" ${kpiTab === "quick" ? 'aria-current="page"' : ""} data-act="kpi-tab" data-tab="quick">빠른 설정</button><button class="tab${kpiTab === "table" ? " on" : ""}" ${kpiTab === "table" ? 'aria-current="page"' : ""} data-act="kpi-tab" data-tab="table">전체 표 편집</button><button class="tab${kpiTab === "guide" ? " on" : ""}" ${kpiTab === "guide" ? 'aria-current="page"' : ""} data-act="kpi-tab" data-tab="guide">측정 가이드</button>${adminTabOn ? `<button class="tab${kpiTab === "admin" ? " on" : ""}" ${kpiTab === "admin" ? 'aria-current="page"' : ""} data-act="kpi-tab" data-tab="admin">측정 품질</button>` : ""}</nav>` : "";
 
@@ -184,7 +203,7 @@ export function render() {
   <section class="card kpi-workspace">
     ${kpiTabs}
     ${state.codebook.calculationNotice ? `<p class="hint">${esc(state.codebook.calculationNotice)}</p>` : ""}
-    ${!guided || kpiTab === "quick" ? `<div class="kpi-tab-panel" data-panel="quick"><div class="row between wrap"><div><div class="eyebrow">빠른 설정</div><h2>성과지표 추가·확인</h2></div><div class="row gap">${state.businessFound?.kpi ? `<span class="badge ok">엑셀 성과지표 시트 반영됨</span>` : ""}<button class="btn sm" data-act="kpi-add">+ 빈 지표 추가</button></div></div>${guided ? `<div class="kpi-purpose-head"><div><h3>이번 사업에서 확인할 성과</h3><p class="small muted">목적을 선택하면 관련 지표를 강조합니다. 다른 지표도 그대로 비교·추가할 수 있습니다.</p></div><span class="badge ${selected.length ? "info" : "muted"}">${selected.length ? `${selected.length}개 선택` : "선택 전"}</span></div><div class="kpi-purpose-cards" role="group" aria-label="평가 목적 선택">${Object.entries(PURPOSES).map(([id,label]) => `<label class="kpi-purpose-card${selected.includes(id) ? " on" : ""}"><input type="checkbox" data-change="kpi-purpose" data-id="${id}" ${selected.includes(id) ? "checked" : ""}><span class="kpi-purpose-mark">${selected.includes(id) ? icon("check", 15) : icon("plus", 15)}</span><span><b>${esc(label)}</b><small>${id === "output" ? "운영 횟수·참여 인원" : id === "experience" ? "만족·참여 경험" : id === "change" ? "사전·사후 변화" : "활동 이후 실천"}</small></span></label>`).join("")}</div>${selected.includes("followup") ? '<p class="kpi-purpose-note">후속 실천은 활동 종료 뒤 별도 조사·관찰 기록이 필요합니다. 측정 시점과 실적 근거를 고급 설정에 기록하세요.</p>' : ""}<div class="kpi-recommend-head"><div><h3>추가할 지표</h3><p class="small muted">선택한 성과와 맞는 항목에는 추천 표시가 붙습니다.</p></div><span class="small muted">${quick.length}개 옵션</span></div>` : ""}<div class="quick-kpis${guided ? " kpi-recommendations" : ""}">${quick.map(qk => `<div class="quick-kpi-option${guided && selected.includes(qk.purpose) ? " recommended" : ""}">${guided && selected.includes(qk.purpose) ? '<span class="quick-kpi-recommended">선택한 성과에 추천</span>' : ""}<button class="chip-btn" data-act="kpi-quick" data-id="${qk.id}" ${used.has(qk.kpi.metric + "|" + qk.kpi.name) ? "disabled" : ""}>+ ${esc(qk.label)}</button><span class="quick-kpi-help">${esc(quickKpiHelp(qk))}</span></div>`).join("")}</div><datalist id="targetList">${targetOptions().map(t => `<option value="${esc(t)}">`).join("")}</datalist>${state.kpis.length ? guided ? kpiCards(state.kpis, r.evaluation?.results || [], targetChoices, { evidenceOn: isFeatureOn("referenceEvidence"), selectedId:selectedKpiId, filter:kpiFilter }) : kpiTable(r) : emptyKpi}${r.evaluation ? `<p class="summary">설정한 목표의 달성 요약: 판정 가능한 ${r.evaluation.summary.measured}개 중 <b>${r.evaluation.summary.achieved}개 달성</b>, ${r.evaluation.summary.mostly}개 대체로 달성, ${r.evaluation.summary.notAchieved}개 미달성 · 목표 없이 측정 ${r.evaluation.summary.unsetTarget}개</p>` : ""}${r.lint.length ? `<h3>연계 점검</h3><ul class="warnings">${r.lint.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}</div>` : ""}
+    ${!guided || kpiTab === "quick" ? `<div class="kpi-tab-panel" data-panel="quick"><div class="row between wrap"><div><div class="eyebrow">빠른 설정</div><h2>성과지표 추가·확인</h2></div><div class="row gap">${state.businessFound?.kpi ? `<span class="badge ok">엑셀 성과지표 시트 반영됨</span>` : ""}<button class="btn sm" data-act="kpi-add">+ 빈 지표 추가</button></div></div>${guided ? `<div class="kpi-purpose-head"><div><h3>이번 사업에서 확인할 성과</h3><p class="small muted">목적을 선택하면 관련 지표를 강조합니다. 다른 지표도 그대로 비교·추가할 수 있습니다.</p></div><span class="badge ${selected.length ? "info" : "muted"}">${selected.length ? `${selected.length}개 선택` : "선택 전"}</span></div><div class="kpi-purpose-cards" role="group" aria-label="평가 목적 선택">${Object.entries(PURPOSES).map(([id,label]) => `<label class="kpi-purpose-card${selected.includes(id) ? " on" : ""}"><input type="checkbox" data-change="kpi-purpose" data-id="${id}" ${selected.includes(id) ? "checked" : ""}><span class="kpi-purpose-mark">${selected.includes(id) ? icon("check", 15) : icon("plus", 15)}</span><span><b>${esc(label)}</b><small>${id === "output" ? "운영 횟수·참여 인원" : id === "experience" ? "만족·참여 경험" : id === "change" ? "사전·사후 변화" : "활동 이후 실천"}</small></span></label>`).join("")}</div>${selected.includes("followup") ? '<p class="kpi-purpose-note">후속 실천은 활동 종료 뒤 별도 조사·관찰 기록이 필요합니다. 측정 시점과 실적 근거를 고급 설정에 기록하세요.</p>' : ""}<div class="kpi-recommend-head"><div><h3>추가할 지표</h3><p class="small muted">선택한 성과와 맞는 항목에는 추천 표시가 붙습니다.</p></div><span class="small muted">${quick.length}개 옵션</span></div>` : ""}<div class="quick-kpis${guided ? " kpi-recommendations" : ""}">${quick.map(qk => `<div class="quick-kpi-option${guided && selected.includes(qk.purpose) ? " recommended" : ""}">${guided && selected.includes(qk.purpose) ? '<span class="quick-kpi-recommended">선택한 성과에 추천</span>' : ""}<button class="chip-btn" data-act="kpi-quick" data-id="${qk.id}" ${used.has(qk.kpi.metric + "|" + qk.kpi.name) ? "disabled" : ""}>+ ${esc(qk.label)}</button><span class="quick-kpi-help">${esc(quickKpiHelp(qk))}</span></div>`).join("")}</div><datalist id="targetList">${targetOptions().map(t => `<option value="${esc(t)}">`).join("")}</datalist>${state.kpis.length ? guided ? kpiCards(state.kpis, r.evaluation?.results || [], targetChoices, { evidenceOn: isFeatureOn("referenceEvidence"), selectedId:selectedKpiId, filter:kpiFilter, analysis:r.analysis, choiceKey }) : kpiTable(r) : emptyKpi}${r.evaluation ? `<p class="summary">설정한 목표의 달성 요약: 판정 가능한 ${r.evaluation.summary.measured}개 중 <b>${r.evaluation.summary.achieved}개 달성</b>, ${r.evaluation.summary.mostly}개 대체로 달성, ${r.evaluation.summary.notAchieved}개 미달성 · 목표 없이 측정 ${r.evaluation.summary.unsetTarget}개</p>` : ""}${r.lint.length ? `<h3>연계 점검</h3><ul class="warnings">${r.lint.map(w => `<li>${levelBadge(w.level)} ${esc(w.msg)}</li>`).join("")}</ul>` : ""}</div>` : ""}
     ${guided && kpiTab === "table" ? `<div class="kpi-tab-panel" data-panel="table"><div class="row between wrap"><div><div class="eyebrow">전체 표 편집</div><h2>모든 설정을 한눈에 수정</h2></div><button class="btn sm" data-act="kpi-add">+ 빈 지표 추가</button></div>${state.kpis.length ? kpiTable(r) : emptyKpi}</div>` : ""}
     ${guided && kpiTab === "guide" ? `<div class="kpi-tab-panel" data-panel="guide"><div class="eyebrow">측정 가이드</div><h2>성과지표는 3단계로 설정합니다</h2><div class="kpi-guide-steps"><div><span>1</span><b>평가 목적을 고릅니다</b><p>만족도인지, 참여 전후 변화인지 먼저 정합니다.</p></div><div><span>2</span><b>추천 지표를 추가합니다</b><p>설문에 맞는 버튼을 누르면 자동 계산 지표가 들어갑니다.</p></div><div><span>3</span><b>측정 대상과 목표를 확인합니다</b><p>문항·단위·시점을 확인하고 목표를 입력하거나 비워 둡니다.</p></div></div><p class="small muted">단순 만족도 분석만 필요하면 성과지표를 추가하지 않고 바로 분석 결과로 이동해도 됩니다.</p><div class="metric-guide"><div class="metric-guide-head">${icon("help", 15)}측정 방법 안내</div><div class="metric-guide-grid">${Object.values(METRICS).map(mm => `<div class="metric-guide-item"><b>${esc(mm.label)}</b>${mm.formula ? `<span class="muted">${esc(mm.formula)}</span>` : ""}</div>`).join("")}</div><p class="format-help small muted"><b>입력 우선순위:</b> 측정할 문항 → 단위·시점 → 목표(선택). 만족도는 참여 경험입니다. 사전·사후라는 측정 방법만으로 중기성과가 되지는 않습니다.</p><p class="format-help small"><button class="link-btn" data-act="goto" data-to="references">근거와 단계별 가이드 보기 →</button></p></div></div>` : ""}
     ${guided && kpiTab === "admin" && adminTabOn ? `<div class="kpi-tab-panel" data-panel="admin"><div class="row between wrap"><div><div class="eyebrow">측정 품질</div><h2>측정도구와 영역별 변화 확인</h2></div><span class="badge muted">시험 중</span></div>${isFeatureOn("measurementQuality") ? `<div class="measurement-quality"><h3>설문 측정 품질 점검</h3>${quality.length ? `<ul class="warnings">${quality.map(w => `<li>${levelBadge(w.level)} <b>${measurementQualityLabel[w.level]}</b> ${esc(w.msg)}</li>`).join("")}</ul>` : `<p class="small good-text">현재 설문에서 우선 확인할 측정 품질 경고가 없습니다.</p>`}<p class="small muted">문항 버전, 사전·사후 일치, 척도 범위, 영역별 문항 수와 표본 규모를 점검합니다.</p></div>` : ""}${renderMeasurement()}</div>` : ""}
@@ -256,19 +275,29 @@ export const actions = {
   kpi: el => {
     const k = state.kpis[+el.dataset.i], f = el.dataset.field;
     if (!k) return;
-    const oldId = k.id;
+    const oldId = k.id, oldMetric = k.metric, oldUnit = METRICS[oldMetric]?.unit || "";
     if (f === "target" || f === "actual" || f === "prevActual") k[f] = el.value === "" ? null : Number(el.value);
     else if (f === "evidenceReviewed") k[f] = !!el.checked;
     else k[f] = f === "evidenceRef" ? normalizeEvidenceRef(el.value) : el.value;
     if (f === "id" && selectedKpiId === oldId) selectedKpiId = k.id;
-    if (f === "metric" && !k.unit) k.unit = METRICS[k.metric]?.unit || "";
+    if (f === "metric" && (!k.unit || ((k.metric === "optionRate" || oldMetric === "optionRate") && k.unit === oldUnit))) k.unit = METRICS[k.metric]?.unit || "";
+    // 보기 비율은 대상 문항의 종류가 다르므로 측정 방법을 바꾸면 다시 고르게 한다
+    if (f === "metric" && k.metric !== oldMetric && (k.metric === "optionRate" || oldMetric === "optionRate")) { k.targetRef = ""; delete k.options; }
+    if (f === "targetRef" && k.metric === "optionRate") k.options = pickOptions(k.options, choiceOf(compute()?.analysis, choiceKey(k))?.raw).found.map(o => o.option);
+    invalidate(); refresh();
+  },
+  "kpi-option": el => {
+    const k = state.kpis[+el.dataset.i]; if (!k) return;
+    const { found, absent } = pickOptions(k.options, choiceOf(compute()?.analysis, choiceKey(k))?.raw);
+    const list = [...found.map(o => o.option), ...absent].filter(x => x !== el.value);
+    k.options = cleanOptions(el.checked ? [...list, el.value] : list);
     invalidate(); refresh();
   },
   "kpi-add": () => { const k = { ...newKpi(nextKpiNo()), ...(isFeatureOn("guidedKpiSetup") ? { target:null,targetRef:"",requireTarget:true } : {}) }; state.kpis.push(k); selectedKpiId = k.id; kpiFilter = "all"; invalidate(); refresh(); },
   "kpi-quick": el => {
     const qk = quickKpis(compute()).find(x => x.id === el.dataset.id);
     if (!qk) return;
-    const k = { ...newKpi(nextKpiNo()), ...qk.kpi, ...(isFeatureOn("guidedKpiSetup") ? { evaluationPurpose: (state.codebook.evaluationPurposes || []).join(","), name: qk.kpi.metric === "manual" ? qk.kpi.name : METRICS[qk.kpi.metric].label, target: null, targetRef: "", requireTarget: qk.kpi.metric !== "manual", stage: qk.kpi.metric === "manual" ? "산출" : "단기성과" } : {}) };
+    const k = { ...newKpi(nextKpiNo()), ...qk.kpi, ...(isFeatureOn("guidedKpiSetup") ? { evaluationPurpose: (state.codebook.evaluationPurposes || []).join(","), name: qk.kpi.metric === "manual" ? qk.kpi.name : METRICS[qk.kpi.metric].label, target: null, targetRef: "", ...(qk.kpi.options ? { options: [] } : {}), requireTarget: qk.kpi.metric !== "manual", stage: qk.kpi.metric === "manual" ? "산출" : "단기성과" } : {}) };
     state.kpis.push(k); selectedKpiId = k.id; kpiFilter = "all";
     invalidate();
     toast("지표를 추가했습니다 — 측정 대상과 단위를 확인하세요. 목표는 선택 사항입니다.", "ok");
@@ -362,12 +391,12 @@ function formatPlanDocConfirm(preview) {
   return lines.join("\n");
 }
 
-const KPI_FIELDS = ["id", "name", "stage", "goalId", "metric", "targetRef", "sourceThreshold", "target", "actual", "prevActual", "direction", "unit", "note", "targetBasis", "measurementTime", "requireTarget", "evaluationPurpose", "evidenceRef", "evidenceRationale", "evidenceReviewed"];
+const KPI_FIELDS = ["id", "name", "stage", "goalId", "metric", "targetRef", "options", "sourceThreshold", "target", "actual", "prevActual", "direction", "unit", "note", "targetBasis", "measurementTime", "requireTarget", "evaluationPurpose", "evidenceRef", "evidenceRationale", "evidenceReviewed"];
 function pickKpi(k) {
   const o = {};
   for (const f of KPI_FIELDS) {
     if (k[f] === undefined) continue;
-    o[f] = f === "requireTarget" ? k[f] === true : ["target", "actual", "prevActual"].includes(f) ? (k[f] === null || k[f] === "" ? null : Number(k[f])) : String(k[f]).slice(0, 200);
+    o[f] = f === "options" ? cleanOptions(k[f]) : f === "requireTarget" ? k[f] === true : ["target", "actual", "prevActual"].includes(f) ? (k[f] === null || k[f] === "" ? null : Number(k[f])) : String(k[f]).slice(0, 200);
   }
   if (o.metric && !METRICS[o.metric]) o.metric = "manual";
   return o;

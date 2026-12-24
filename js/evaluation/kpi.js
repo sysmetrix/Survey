@@ -2,7 +2,7 @@
 import { mean } from "../stats/descriptive.js";
 import { DEFAULT_THRESHOLDS, judgeWord } from "../narrative/vocab.js";
 import { normKey } from "../model/detect.js";
-import { currentNps, npsTimeTag } from "../analysis/items.js";
+import { currentNps, npsTimeTag, wilsonCi } from "../analysis/items.js";
 import { round } from "../core/util.js";
 
 export const METRICS = {
@@ -22,6 +22,7 @@ export const METRICS = {
   numericMedian: { label: "연속형 수치 중앙값", unit: "", kind: "survey", formula: "유효 응답값을 크기순으로 놓은 가운데 값(원점수)" },
   numericSum: { label: "연속형 수치 합계", unit: "", kind: "survey", formula: "유효 응답값의 합계(원점수)" },
   numericAboveRate: { label: "기준값 이상 비율", unit: "%", kind: "survey", formula: "입력한 기준값 이상 응답자÷유효 응답자×100" },
+  optionRate: { label: "보기 선택 비율", unit: "%", kind: "survey", formula: "고른 보기에 답한 사람÷문항 응답자×100" },
   numericPrepostDiff: { label: "사전·사후 수치 변화량", unit: "", kind: "prepost", formula: "사후 평균−사전 평균(원점수)" },
 };
 
@@ -33,6 +34,7 @@ export const kpiDigits = metric => (TWO_DIGITS.has(metric) ? 2 : 1);
 export function metricFromText(s) {
   const t = String(s ?? "").replace(/\s/g, "").toLowerCase();
   if (!t || /직접|수동|manual|실적/.test(t)) return "manual";
+  if (/보기.*비율|선택비율|선택률/.test(t)) return "optionRate";
   if (/응답자수|응답수/.test(t)) return "responseCount";
   if (/연속형.*중앙|수치.*중앙/.test(t)) return "numericMedian";
   if (/연속형.*합계|수치.*합계/.test(t)) return "numericSum";
@@ -52,6 +54,33 @@ export function metricFromText(s) {
   return "manual";
 }
 
+/** 저장·입력된 보기 목록 정리. 글로 적은 것은 줄바꿈이나 ; 로 나눈다(쉼표는 보기 문구에 들어갈 수 있어 pickOptions 에서 판단) */
+export function cleanOptions(v) {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\n;；]/) : [];
+  return [...new Set(list.filter(x => typeof x === "string" || typeof x === "number").map(x => String(x).trim().slice(0, 200)).filter(Boolean))].slice(0, 30);
+}
+
+/** 지표에 적힌 보기를 설문의 실제 보기에 맞춘다(띄어쓰기 차이는 무시) → {found: raw[], absent: string[]} */
+export function pickOptions(options, raw = []) {
+  const by = new Map(raw.map(o => [normKey(o.option), o])), found = new Set(), absent = [];
+  cleanOptions(options).forEach(text => {
+    const parts = by.has(normKey(text)) ? [text] : text.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    if (parts.every(p => by.has(normKey(p)))) parts.forEach(p => found.add(by.get(normKey(p))));
+    else absent.push(text);
+  });
+  return { found: [...found], absent };
+}
+
+/** 선택형·복수응답 집계 찾기 */
+export const choiceOf = (analysis, key) => [...(analysis?.single || []), ...(analysis?.multi || [])].find(x => x.key === key);
+
+/** 화면·보고서에 적는 측정 대상 이름 */
+export function targetText(kpi, codebook) {
+  const ref = String(kpi.targetRef || ""), name = ref.startsWith("@") ? resolveTarget(ref, codebook, kpi.metric) : null;
+  const label = name ? (name.missing.length ? "연결이 끊긴 문항" : name.label) : ref, options = kpi.metric === "optionRate" ? cleanOptions(kpi.options) : [];
+  return options.length ? `${label}: ${options.join(" · ")}` : label;
+}
+
 export function newKpi(i = 1) {
   return { id: `K${i}`, name: "", stage: "단기성과", goalId: "", metric: "manual", targetRef: "", sourceThreshold: null, target: null, actual: null, prevActual: null, direction: "up", unit: "", note: "" };
 }
@@ -68,10 +97,11 @@ export function targetAdequacy(target, prevActual, direction = "up", { minGrowth
 }
 
 /**
- * 대상 참조 해석: "전체" | 영역명 | 문항명(쉼표 구분)
+ * 대상 참조 해석: "전체" | 영역명 | 문항명(쉼표 구분). 보기 선택 비율은 선택형·복수응답 문항 하나만 찾는다
  * @returns {{type:'all'|'domain'|'items'|'overall', ids:string[], label:string, missing:string[]}}
  */
-export function resolveTarget(ref, codebook) {
+export function resolveTarget(ref, codebook, metric = "") {
+  const choice = metric === "optionRate", roles = choice ? ["single", "multi"] : ["likert", "nps", "numeric"];
   const text = String(ref ?? "").trim();
   if (text.startsWith("@item:")) {
     const column = codebook.columns.find(c => c.key === text.slice(6));
@@ -82,13 +112,13 @@ export function resolveTarget(ref, codebook) {
     return { type:"domain", ids:domain ? [domain.id] : [], label:domain?.name || text, missing:domain ? [] : [text] };
   }
   if (!text || /^(전체|모든|all)/i.test(text)) return { type: "all", ids: [], label: "전체 문항", missing: [] };
-  const dom = codebook.domains.find(d => normKey(d.name) === normKey(text));
+  const dom = !choice && codebook.domains.find(d => normKey(d.name) === normKey(text));
   if (dom) return { type: "domain", ids: [dom.id], label: dom.name, missing: [] };
-  const names = text.split(/[,，;]/).map(s => s.trim()).filter(Boolean);
+  const names = (choice ? [text] : text.split(/[,，;]/)).map(s => s.trim()).filter(Boolean);
   const ids = [], missing = [];
   names.forEach(nm => {
     const k = normKey(nm);
-    const cand = codebook.columns.filter(c => ["likert", "nps", "numeric"].includes(c.role));
+    const cand = codebook.columns.filter(c => roles.includes(c.role));
     let hits = cand.filter(c => normKey(c.label) === k || normKey(c.header) === k || c.pairKey === k);
     if (!hits.length) hits = cand.filter(c => normKey(c.label).includes(k) || c.pairKey?.includes(k));
     const logicalItems = new Set(hits.map(c => c.pairKey || c.key));
@@ -109,9 +139,19 @@ export function kpiActual(kpi, analysis, codebook) {
     return Number.isFinite(v) ? { value: v, facts: "직접 입력한 실적값" } : { error: "실적값 미입력" };
   }
   if (kpi.metric === "responseCount") return { value: analysis.meta.n, n: analysis.meta.n, facts: `유효 응답자 수 n=${analysis.meta.n}` };
-  const tgt = resolveTarget(kpi.targetRef, codebook);
+  const tgt = resolveTarget(kpi.targetRef, codebook, kpi.metric);
   if (tgt.missing.length) return { error: `대상 문항을 찾을 수 없음: ${tgt.missing.join(", ")}` };
 
+  if (kpi.metric === "optionRate") {
+    const item = tgt.type === "items" && tgt.ids.length === 1 ? choiceOf(analysis, tgt.ids[0]) : null;
+    if (!item) return { error: "보기에서 고르는 문항(선택형·복수응답) 하나를 선택하세요." };
+    if (!cleanOptions(kpi.options).length) return { error: "비율을 계산할 보기를 선택하세요." };
+    const { found, absent } = pickOptions(kpi.options, item.raw), names = list => list.map(x => `‘${x}’`).join("·");
+    if (!found.length) return { error: `${names(absent)} 보기를 고른 응답이 없습니다. 보기 문구를 확인하세요.` };
+    // 여러 보기를 함께 고른 사람은 한 번만 셈
+    const k = new Set(found.flatMap(o => o.who)).size, n = item.answered;
+    return { value: n ? k / n * 100 : NaN, n, ci: wilsonCi(k, n), absent, facts: `${item.label} ${names(found.map(o => o.option))} ${k}명 (n=${n}, ${m.formula})${absent.length ? ` · ${names(absent)} 응답 없음` : ""}` };
+  }
   if (m.kind === "survey") {
     if (["numericMean", "numericMedian", "numericSum", "numericAboveRate"].includes(kpi.metric)) {
       if (tgt.type !== "items" || tgt.ids.length !== 1) return { error: "연속형 수치 지표는 숫자 문항 하나를 선택하세요." };
